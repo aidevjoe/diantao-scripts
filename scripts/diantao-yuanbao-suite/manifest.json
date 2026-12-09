@@ -1,0 +1,388 @@
+{
+  "id": "diantao.yuanbao-suite",
+  "name": "点淘 · 元宝任务套件",
+  "version": "1.15.0",
+  "entry": "src/index.ts",
+  "author": "Joe",
+  "repository": "https://github.com/aidevjoe/diantao-scripts",
+  "description": "点淘元宝任务套件：在签到赢元宝、睡觉赚元宝、打工赚元宝、领元宝兑权益、看短剧赚元宝、走路赚元宝、摇一摇赚元宝等页面识别任务卡，按类型执行看视频、看直播、浏览、查看优惠宝贝、收集花朵、商城体力卡。",
+  "tags": [
+    "点淘",
+    "签到赢元宝",
+    "睡觉赚元宝",
+    "打工赚元宝",
+    "看短剧赚元宝",
+    "走路赚元宝",
+    "摇一摇赚元宝",
+    "元宝任务",
+    "看视频",
+    "看直播",
+    "浏览",
+    "收集花朵"
+  ],
+  "triggerMode": "queue",
+  "platforms": [
+    "android",
+    "ios"
+  ],
+  "targetApp": {
+    "id": "diantao",
+    "name": "点淘",
+    "androidPkg": "com.taobao.live",
+    "iosBundleId": "com.taobao.live"
+  },
+  "permissions": [
+    "device.read",
+    "device.input",
+    "ocr.read",
+    "kv.rw"
+  ],
+  "timeoutMs": 3600000,
+  "taskKinds": [
+    {
+      "id": "video",
+      "label": "看视频"
+    },
+    {
+      "id": "live",
+      "label": "看直播"
+    },
+    {
+      "id": "browse",
+      "label": "浏览"
+    },
+    {
+      "id": "browse-detail",
+      "label": "查看优惠宝贝"
+    },
+    {
+      "id": "flower",
+      "label": "收集花朵"
+    },
+    {
+      "id": "search-flower",
+      "label": "搜索宝贝并收集花朵"
+    },
+    {
+      "id": "search-browse",
+      "label": "搜索宝贝并浏览"
+    },
+    {
+      "id": "mall-energy",
+      "label": "元宝商城体力卡"
+    }
+  ],
+  "params": {
+    "type": "object",
+    "properties": {
+      "dryRun": {
+        "type": "boolean",
+        "title": "演练模式",
+        "description": "只识别并记录判定，不执行点击和滑动",
+        "default": false
+      },
+      "maxRounds": {
+        "type": "integer",
+        "title": "归位重试上限",
+        "default": 4,
+        "minimum": 1,
+        "maximum": 6
+      }
+    }
+  },
+  "entries": [
+    {
+      "id": "sign-in-tasks",
+      "name": "签到赢元宝",
+      "exportName": "signInTasks",
+      "description": "归位签到页 → 解析任务卡 → 执行视频/直播/浏览/查看宝贝/集花 → 核验",
+      "triggerMode": "queue",
+      "platforms": [
+        "android",
+        "ios"
+      ],
+      "defaultEnabled": true,
+      "defaultInQueue": true,
+      "taskKinds": [
+        {
+          "id": "video",
+          "label": "看视频"
+        },
+        {
+          "id": "live",
+          "label": "看直播"
+        },
+        {
+          "id": "browse",
+          "label": "浏览"
+        },
+        {
+          "id": "browse-detail",
+          "label": "查看优惠宝贝"
+        },
+        {
+          "id": "flower",
+          "label": "收集花朵"
+        },
+        {
+          "id": "search-flower",
+          "label": "搜索宝贝并收集花朵"
+        },
+        {
+          "id": "search-browse",
+          "label": "搜索宝贝并浏览"
+        }
+      ]
+    },
+    {
+      "id": "sleep-tasks",
+      "name": "睡觉赚元宝",
+      "exportName": "sleepTasks",
+      "description": "归位睡觉页 → 解析气泡任务 → 按类型执行视频/直播/浏览/查看宝贝/集花 → 核验",
+      "triggerMode": "queue",
+      "platforms": [
+        "android",
+        "ios"
+      ],
+      "defaultEnabled": false,
+      "defaultInQueue": false,
+      "taskKinds": [
+        {
+          "id": "video",
+          "label": "看视频"
+        },
+        {
+          "id": "live",
+          "label": "看直播"
+        },
+        {
+          "id": "browse",
+          "label": "浏览"
+        },
+        {
+          "id": "browse-detail",
+          "label": "查看优惠宝贝"
+        },
+        {
+          "id": "flower",
+          "label": "收集花朵"
+        },
+        {
+          "id": "search-flower",
+          "label": "搜索宝贝并收集花朵"
+        },
+        {
+          "id": "search-browse",
+          "label": "搜索宝贝并浏览"
+        }
+      ]
+    },
+    {
+      "id": "work-tasks",
+      "name": "打工赚元宝",
+      "exportName": "workTasks",
+      "description": "归位打工页 → 主页商城体力卡/滑动浏览 → 得体力面板的视频/直播/集花 → 核验",
+      "triggerMode": "queue",
+      "platforms": [
+        "android",
+        "ios"
+      ],
+      "defaultEnabled": false,
+      "defaultInQueue": false,
+      "taskKinds": [
+        {
+          "id": "video",
+          "label": "看视频"
+        },
+        {
+          "id": "live",
+          "label": "看直播"
+        },
+        {
+          "id": "browse",
+          "label": "浏览"
+        },
+        {
+          "id": "flower",
+          "label": "收集花朵"
+        },
+        {
+          "id": "mall-energy",
+          "label": "元宝商城体力卡"
+        }
+      ]
+    },
+    {
+      "id": "rights-tasks",
+      "name": "领元宝兑权益",
+      "exportName": "rightsTasks",
+      "description": "归位领元宝兑权益页 → 切到快速领 tab → 做当前可见任务 → 核验",
+      "triggerMode": "queue",
+      "platforms": [
+        "android",
+        "ios"
+      ],
+      "defaultEnabled": false,
+      "defaultInQueue": false,
+      "taskKinds": [
+        {
+          "id": "video",
+          "label": "看视频"
+        },
+        {
+          "id": "live",
+          "label": "看直播"
+        },
+        {
+          "id": "browse",
+          "label": "浏览"
+        },
+        {
+          "id": "browse-detail",
+          "label": "查看优惠宝贝"
+        },
+        {
+          "id": "flower",
+          "label": "收集花朵"
+        },
+        {
+          "id": "search-flower",
+          "label": "搜索宝贝并收集花朵"
+        },
+        {
+          "id": "search-browse",
+          "label": "搜索宝贝并浏览"
+        }
+      ]
+    },
+    {
+      "id": "drama-tasks",
+      "name": "看短剧赚元宝",
+      "exportName": "dramaTasks",
+      "description": "归位点淘首页 → 短剧 → 赚元宝面板 → 解析任务卡 → 执行直播/浏览/视频/查看宝贝/集花 → 核验",
+      "triggerMode": "queue",
+      "platforms": [
+        "android",
+        "ios"
+      ],
+      "defaultEnabled": false,
+      "defaultInQueue": false,
+      "taskKinds": [
+        {
+          "id": "video",
+          "label": "看视频"
+        },
+        {
+          "id": "live",
+          "label": "看直播"
+        },
+        {
+          "id": "browse",
+          "label": "浏览"
+        },
+        {
+          "id": "browse-detail",
+          "label": "查看优惠宝贝"
+        },
+        {
+          "id": "flower",
+          "label": "收集花朵"
+        },
+        {
+          "id": "search-flower",
+          "label": "搜索宝贝并收集花朵"
+        },
+        {
+          "id": "search-browse",
+          "label": "搜索宝贝并浏览"
+        }
+      ]
+    },
+    {
+      "id": "walk-tasks",
+      "name": "走路赚元宝",
+      "exportName": "walkTasks",
+      "description": "归位走路赚元宝页 → 主页底部滑动浏览 → 赚步数面板的直播/视频/浏览/集花 → 核验",
+      "triggerMode": "queue",
+      "platforms": [
+        "android",
+        "ios"
+      ],
+      "defaultEnabled": false,
+      "defaultInQueue": false,
+      "taskKinds": [
+        {
+          "id": "video",
+          "label": "看视频"
+        },
+        {
+          "id": "live",
+          "label": "看直播"
+        },
+        {
+          "id": "browse",
+          "label": "浏览"
+        },
+        {
+          "id": "browse-detail",
+          "label": "查看优惠宝贝"
+        },
+        {
+          "id": "flower",
+          "label": "收集花朵"
+        },
+        {
+          "id": "search-flower",
+          "label": "搜索宝贝并收集花朵"
+        },
+        {
+          "id": "search-browse",
+          "label": "搜索宝贝并浏览"
+        }
+      ]
+    },
+    {
+      "id": "shake-tasks",
+      "name": "摇一摇赚元宝",
+      "exportName": "shakeTasks",
+      "description": "归位摇一摇赚元宝页 → 主页底部滑动浏览 → 赚次数面板的直播/视频/浏览/集花 → 核验",
+      "triggerMode": "queue",
+      "platforms": [
+        "android",
+        "ios"
+      ],
+      "defaultEnabled": false,
+      "defaultInQueue": false,
+      "taskKinds": [
+        {
+          "id": "video",
+          "label": "看视频"
+        },
+        {
+          "id": "live",
+          "label": "看直播"
+        },
+        {
+          "id": "browse",
+          "label": "浏览"
+        },
+        {
+          "id": "browse-detail",
+          "label": "查看优惠宝贝"
+        },
+        {
+          "id": "flower",
+          "label": "收集花朵"
+        },
+        {
+          "id": "search-flower",
+          "label": "搜索宝贝并收集花朵"
+        },
+        {
+          "id": "search-browse",
+          "label": "搜索宝贝并浏览"
+        }
+      ]
+    }
+  ]
+}
