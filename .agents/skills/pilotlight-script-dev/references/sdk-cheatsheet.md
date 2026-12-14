@@ -1,0 +1,115 @@
+# `@pilot/script-sdk` API 速查表
+
+所有脚本入口通过 `defineScript`、`defineHeadlessScript`（纯无头，编译期剔除 `device`/`screen`/`waitForHuman`）或 `defineDeviceScript` 定义：
+
+```ts
+import { defineScript } from "@pilot/script-sdk";
+
+export default defineScript<{ dryRun?: boolean }>({
+  async run(ctx) {
+    return { status: "done", summary: "执行完成" };
+  },
+});
+```
+
+---
+
+## 1. `ScriptContext` 能力总览
+
+| 属性 | 说明 | 所需权限 |
+| --- | --- | --- |
+| `ctx.device` | 点击/长按/双击、滑动/方向滚屏、返回/桌面/按键、文本输入/清空、剪贴板、App 启动/停止/URL/等待、分辨率、截图、Shell | `device.read` / `device.input` / `device.shell` |
+| `ctx.screen` | `read`、`find`、`findAll`、`click`、`waitFor`、`waitAndClick`、`waitGone`、`waitAny`、`scrollUntil`、`hierarchy` | `device.read`（`source` 为 `"ocr"`/`"full"` 时需 `ocr.read`） |
+| `ctx.sleep(ms)` | 可响应取消信号的中断友好休眠 | 无 |
+| `ctx.sleepRandom(minMs, maxMs)` | 在 `[minMs, maxMs]` 之间随机休眠，同样响应取消信号 | 无 |
+| `ctx.waitForHuman(msg, opts?)` | 暂停脚本并通知人工接管处理验证码/弹窗，点击继续后原地恢复 | 无 |
+| `ctx.signal` | `AbortSignal`，循环中应随时检测 `ctx.signal.aborted` | 无 |
+| `ctx.run` | 运行元信息与产出上报：`{ runId, entryId?, dryRun, targetKind, targetId, startedAt, pilotVersion, account?, setOutput, saveArtifact }` | 无 |
+| `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` / `step` / `child` / `redact` 结构化日志 | 无 |
+| `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
+| `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` |
+| `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
+| `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制） | `http.outbound` |
+| `ctx.crypto` | 零权限本地加解密：`md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes` | 无 |
+| `ctx.params` | 运行时传入的参数对象（由 `manifest.json` 的 `params` 渲染表单或命令行指定） | 无 |
+
+---
+
+## 2. 核心高频 API 用法
+
+### 设备控制 `ctx.device`
+- `const info = await ctx.device.info()` → `{ deviceId, platform: "android" | "ios", name, width, height }`
+- `const app = await ctx.device.currentApp()` → 当前前台包名 / Bundle ID
+- `await ctx.device.app.start(pkg, url?)` / `stop(pkg)` / `openUrl(url, pkg?)` / `waitFor(pkgOrRegex, timeoutMs?)`
+- `await ctx.device.click(x, y)` / `longClick(x, y, durationMs?)` / `doubleClick(x, y, intervalMs?)`
+- `await ctx.device.swipe(x1, y1, x2, y2, durationSec?, mode?)` / `swipePoints(points, durationSec?, mode?)` — `mode?: "drag" | "fling"` 默认 `"fling"`；iOS 仅在需要避免滚动惯性时用 drag，Android 忽略 mode
+- `await ctx.device.scroll("up" | "down" | "left" | "right", distance?, mode?)` — 方向语义滚屏（`down` 表示手势上滑看下方内容，`distance` 为 0~1 屏幕比例，默认 `0.5`）
+- `await ctx.device.back()` / `home()` / `clearText()` / `inputText(text, { clear?: boolean })`
+- `await ctx.device.clipboard.get()` / `await ctx.device.clipboard.set(text)`
+- `await ctx.device.pressKey("return" | "enter" | "back" | "home" | "tab" | "delete" | "space")` — 跨平台统一键名，return/enter 为软键盘回车换行，平台映射到各端底层键码
+- `await ctx.device.shell(cmd)`（需高危权限 `device.shell`，仅 Android）
+
+### 读屏与匹配 `ctx.screen`
+- `await ctx.screen.read({ source: "auto" | "tree" | "ocr" | "full", minScore?, region? })` → `ScreenSnapshot` (`width`, `height`, `packageName`, `source`, `capturedAt`, `nodes[]`, `unpositionedText?`)
+- `region?: [x1, y1, x2, y2]` 为 0~1 归一化屏幕区域（如底部弹窗 `[0, 0.5, 1, 1]`），可在 `read` / `find` / `waitFor` / `NodeMatcher` 中直接过滤
+- `minScore` 指定本次读屏的最低 OCR 置信度，对 `nodes[]` 与 `unpositionedText[]` 同时生效；不传时按识别后端取阈值（native 0.25，其余 0.4）
+- `await ctx.screen.find(matcher, opts?)` / `findAll(matcher, opts?)` / `click(matcher, opts?)`
+- `await ctx.screen.waitFor(matcher, opts?)` / `waitAndClick(matcher, opts?)` / `waitGone(matcher, opts?)`
+- `await ctx.screen.waitAny({ ok: { text: "确定" }, close: { text: "关闭" } }, opts?)` → `{ key, node } | null`
+- `await ctx.screen.scrollUntil(matcher, { direction?: "down", maxSwipes?: 5, distance?: 0.5, settleMs?: 400, source?, region? })` → `ScreenNode | null`
+- `await ctx.screen.findImage("assets/close.png", { mode?: "auto" | "pixel" | "mask" | "edge", threshold?, region?, templateBaseWidth?, scales? })` / `findAllImages` / `waitImage` — 金字塔模板匹配（透明 PNG 自动走 `mask` 掩码，动态背景免抠图用 `edge` 梯度方向模式）
+- `NodeMatcher` 支持：`text`（`string | RegExp`）、`textContains`、`resourceId`、`className`、`contentDesc`（`string | RegExp`）、`clickable`、`source: "ui" | "ocr" | "mixed"`、`region: [x1, y1, x2, y2]`
+
+### 人机协作接管 `ctx.waitForHuman`
+- `const res = await ctx.waitForHuman("请完成滑块验证", { title?: "需要人工协助", timeoutMs?: 300000, notify?: true })` → `{ resumed, action: "continue" | "abort" | "timeout", waitedMs, note? }`
+
+### 存储、环境变量与运行信息 `ctx.store` / `ctx.env` / `ctx.run`
+- `await ctx.store.set("daily_lock", true, { ttlSec: 3600 })` — 自动过期 TTL（dry-run 内存层同样生效）
+- `await ctx.store.list("task:")` — 按前缀列出所有未过期键值对象
+- `await ctx.env.get("API_KEY")` / `await ctx.env.list("MY_COOKIE")` — 读取 `manifest.accountEnv` / `manifest.allowedEnv` 白名单内的已启用凭据（自动对后续日志脱敏）
+- `await ctx.env.markCurrent("expired", "401 Unauthorized")` — 在 `accountEnv` 多账号脚本中直接回写当前账号状态（无需手动传 `envId`）
+- `await ctx.env.markStatus(entry.id, "expired", "401 Unauthorized")` — 非 `accountEnv` 场景按 `entry.id` 回写凭据失效状态并在控制台标红
+- `ctx.run` → `{ runId, entryId?, dryRun, targetKind, targetId, startedAt, pilotVersion, account?: { envId, envName, remark?, tags? } }`（可用 `pilotVersion` 或能力探测实现旧宿主渐进兼容）
+- `ctx.run.setOutput({ signedIn: true, pointsDelta: 50, balance: 1280 })` — 增量写入结构化产出（上限 64 KB，自动脱敏），用于历史卡片、多账号批次对比表与通知模板 `{{output.balance}}`
+- `await ctx.run.saveArtifact("done.png", await ctx.device.screenshot(), "image/png")` — 保存截图或 JSON/CSV 附件（单文件 ≤ 5 MB，单次最多 10 个），随历史过期自动清理
+
+### 结构化日志 `ctx.log`
+- `ctx.log.decide(decision, reason?, meta?)` → 记录状态判定及可选依据（`kind: "decision"`）
+- `ctx.log.act(action, reason?, meta?)` → 记录执行动作及可选依据（`kind: "action"`）
+- `ctx.log.step(title, fn, meta?)` → 包裹可嵌套业务步骤，自动记录开始、耗时与异常并附带 `step` 路径
+- `ctx.log.child(bindings)` → 创建附带公共 `meta` 绑定的子日志器
+- `ctx.log.redact(secret)` → 运行期动态注册敏感值（如换取的 token），后续日志自动脱敏为 `***`
+- `ctx.log.debug / info / warn / error(msg, meta?)`（`console.{debug,log,info,warn,error}` 同样自动桥接）
+
+### 受控外网 `ctx.http` 与内置加解密 `ctx.crypto`
+```ts
+// 1. CookieJar 会话 + Form/Multipart + 指数退避重试 + 二进制下载
+const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
+await session.postForm("/login", { user: "alice" }, { retries: 2 });
+const data = await session.postJson<{ ok: boolean }>("/hook", { runId: ctx.run.runId });
+const img = await session.fetch("/captcha.png", { responseType: "bytes" });
+
+// 2. 零权限本地加解密（无 RPC 配额消耗）
+const sign = ctx.crypto.hmac("sha256", "secret", `${Date.now()}:${ctx.crypto.randomUUID()}`);
+const enc = ctx.crypto.aesEncrypt("hi", ctx.crypto.sha256("k").slice(0, 32), {
+  algorithm: "aes-256-gcm",
+});
+```
+单次超时上限 `30_000ms`，响应体上限 2 MiB（超限抛 `RESPONSE_TOO_LARGE`），仅支持 `http/https`，私网/回环地址会被拒绝。
+
+---
+
+## 3. 返回值协议 `ScriptRunOutcome`
+
+```ts
+return {
+  status: "waiting",       // "done" | "waiting" | "claimed" | "blocked" | "skipped"
+  nextRunAfterSec: 900,    // 相对冷却秒数（与 nextRunAt 二选一）
+  // nextRunAt: Date.now() + 900_000,
+  reason: "15分钟后再查",
+  summary: "本次未就绪，已预约冷却",
+  data: { checked: true },
+  // 无设备脚本返回 blocked 时可声明跨模态实体设备恢复提示：
+  // recovery: { scriptId: "acme.login-refresh", entryId: "refresh", deviceId: "dev-1", retryAfterRecovery: true },
+};
+```

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "点淘签到赢元宝 Pilotlight 自动化脚本仓库。",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
     "new": "pilot-scripts new",
@@ -16,15 +16,16 @@
     "dev:push": "pilot-scripts dev:push",
     "build": "pilot-scripts build",
     "build:release": "pilot-scripts build --flat",
+    "release": "pilot-scripts release",
     "sync:sdk": "pilot-scripts sync-sdk",
     "skill:install": "pilot-scripts skill:install",
     "test": "node scripts/diantao-yuanbao-suite/tests/run-classify-tests.mjs",
     "check": "npm run validate && npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
-    "@pilotlight-dev/script-toolchain": "^0.2.0",
+    "@pilotlight-dev/script-toolchain": "^0.4.0",
     "@types/node": "^24.0.0",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.8.0"
   }
 }
