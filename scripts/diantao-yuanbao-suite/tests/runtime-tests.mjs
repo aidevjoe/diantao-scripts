@@ -44,21 +44,55 @@ function makeSnap(textsOrNodes, packageName = "com.taobao.live") {
 function makeMockCtx(overrides = {}) {
   const storeData = new Map();
   const deviceCalls = [];
+  const stepCalls = [];
+  const stepStack = [];
   const controller = new AbortController();
   const frames = overrides.frames ? [...overrides.frames] : null;
   let lastFrame = frames?.[0] ?? makeSnap([]);
+
+  const logApi = {
+    info() {},
+    debug() {},
+    warn() {},
+    error() {},
+    act() {},
+    decide() {},
+    async step(title, fn, meta) {
+      stepStack.push(title);
+      const stepPath = stepStack.join(" / ");
+      stepCalls.push({ title, stepPath, meta });
+      try {
+        return await fn();
+      } finally {
+        stepStack.pop();
+      }
+    },
+    child() {
+      return logApi;
+    },
+    redact() {},
+  };
 
   return {
     ctx: {
       params: { dryRun: false, ...(overrides.params ?? {}) },
       signal: overrides.signal ?? controller.signal,
-      log: {
-        info() {},
-        debug() {},
-        warn() {},
-        act() {},
-        decide() {},
+      run: {
+        runId: "test-run",
+        dryRun: Boolean(overrides.params?.dryRun),
+        startedAt: Date.now(),
+        targetKind: "device",
+        targetId: "mock-device",
+        pilotVersion: "0.5.0",
+        setOutput() {},
+        saveArtifact: async (name, content, mimeType = "text/plain") => ({
+          artifactId: "mock-artifact",
+          name,
+          mimeType,
+          sizeBytes: typeof content === "string" ? Buffer.byteLength(content) : content.byteLength,
+        }),
       },
+      log: logApi,
       sleep: async () => {},
       store: {
         get: async (k) => storeData.get(k),
@@ -87,6 +121,7 @@ function makeMockCtx(overrides = {}) {
     },
     storeData,
     deviceCalls,
+    stepCalls,
     controller,
   };
 }
@@ -185,10 +220,10 @@ export async function runRuntimeTests(suiteDir) {
     assert.equal(storeData.size, 0);
   });
 
-  // 6. runPhasedHomeTasks 面板优先顺序
-  await runCase("runPhasedHomeTasks 根据初始帧优先执行所在面板", async () => {
+  // 6. runPhasedHomeTasks 面板优先顺序 + ctx.log.step 分层与结构化 output
+  await runCase("runPhasedHomeTasks 根据初始帧优先执行所在面板并输出 step/output", async () => {
     const order = [];
-    const { ctx } = makeMockCtx({ readScreen: async () => makeSnap(["PANEL_MARK"]) });
+    const { ctx, stepCalls } = makeMockCtx({ readScreen: async () => makeSnap(["PANEL_MARK"]) });
     const makeHome = (id, mark) => ({
       id,
       label: id,
@@ -213,6 +248,19 @@ export async function runRuntimeTests(suiteDir) {
     });
     assert.equal(order[0], "panel");
     assert.equal(res.status, "done");
+    assert.deepEqual(
+      stepCalls.map((s) => s.title),
+      ["面板（从当前停留页开始）", "主页"],
+    );
+    assert.deepEqual(res.output, {
+      page: "测试双阶段",
+      executed: 0,
+      okCount: 0,
+      failedCount: 0,
+      skipped: 0,
+      dryRun: false,
+      aborted: false,
+    });
   });
 
   // 7. 通用竖排面板解析器（打工 / 走路 / 摇一摇 / 短剧）回归
@@ -401,5 +449,134 @@ export async function runRuntimeTests(suiteDir) {
     assert.ok(withPause >= 1250 && withPause <= 3500, `含停顿延迟越界: ${withPause}`);
   });
 
-  console.log(`runtime-tests 回归: ${passed}/13 通过, 0 失败`);
+  // 14. backUntil 业务层兜底：离开确认弹窗、iOS 禁用侧滑的 H5 页头返回区与停滞保护
+  await runCase("backUntil 退出时自动确认离开弹窗，且侧滑不动时兜底点页头返回区", async () => {
+    // 场景 A：返回弹出「确定要离开吗 / 残忍离开」时点残忍离开并到达目标页
+    const leaveMock = makeMockCtx({
+      frames: [
+        makeSnap(["看直播中"]),
+        makeSnap(["确定要离开吗", "继续做任务", makeNode("残忍离开", 320, 1420)]),
+        makeSnap(["签到赢元宝"]),
+      ],
+    });
+    const resLeave = await screenMod.backUntil(
+      leaveMock.ctx,
+      (s) => s.has("签到赢元宝"),
+      "测试退出直播",
+      { skipEntryProbe: true, settleFrames: 1, intervalMs: 10 },
+    );
+    assert.equal(resLeave.reached, true);
+    assert.ok(leaveMock.deviceCalls.some((c) => c[0] === "back"));
+    assert.ok(leaveMock.deviceCalls.some((c) => c[0] === "click" && c[1] === 320 && c[2] === 1420));
+
+    // 场景 B：iOS 走路 H5 页禁用边缘侧滑（指纹不变），自动点顶部标题左侧返回区，再点「确认离开」后退回目标页
+    const walkH5Frame = makeSnap([
+      makeNode("走路赚元宝", 540, 170),
+      makeNode("现在可走", 540, 900),
+      makeNode("出发", 540, 1200),
+      makeNode("赚步数", 900, 1800),
+      // 正文里的「返回顶部」不能被误当成顶部返回按钮
+      makeNode("返回顶部", 920, 1950),
+    ]);
+    assert.equal(screenMod.findTopLeftBackButton(screenMod.toPageSnapshot(walkH5Frame)), null);
+    const h5Mock = makeMockCtx({
+      frames: [
+        walkH5Frame, // 入口帧
+        walkH5Frame, // 第一次 back() 侧滑后页面没动
+        makeSnap(["确定离开", makeNode("确认离开", 360, 1400)]), // 点页头左上角后弹出确认离开
+        makeSnap(["元宝中心"]), // 点确认离开后退回元宝中心
+      ],
+    });
+    const resH5 = await screenMod.backUntil(
+      h5Mock.ctx,
+      (s) => s.has("元宝中心"),
+      "测试退出走路页",
+      { skipEntryProbe: true, settleFrames: 1, intervalMs: 10 },
+    );
+    assert.equal(resH5.reached, true);
+    const headerClick = h5Mock.deviceCalls.find((c) => c[0] === "click" && c[2] === 170);
+    assert.ok(headerClick, "应点击顶部标题同行的左侧返回区");
+    assert.ok(headerClick[1] < 400, "返回点应在标题左侧");
+    assert.ok(h5Mock.deviceCalls.some((c) => c[0] === "click" && c[1] === 360 && c[2] === 1400));
+
+    // 场景 C：确实退不动（如已在根页）时仍触发 stallLimit 停手，不无限循环
+    const stuckFrame = makeSnap(["点淘首页"]);
+    const stuckMock = makeMockCtx({
+      readScreen: async () => stuckFrame,
+    });
+    const resStuck = await screenMod.backUntil(
+      stuckMock.ctx,
+      (s) => s.has("签到赢元宝"),
+      "测试根页停手",
+      { skipEntryProbe: true, settleFrames: 1, intervalMs: 10, maxBacks: 5, stallLimit: 2 },
+    );
+    assert.equal(resStuck.reached, false);
+    assert.equal(resStuck.stopped, "stalled");
+    assert.equal(resStuck.backs, 2);
+  });
+
+  // 15. runPhasedHomeTasks 嵌套 ctx.log.step 路径与任务级结构化 output
+  await runCase("runPhasedHomeTasks 执行任务时产生嵌套 step 路径并汇总 output", async () => {
+    let taskDone = false;
+    const { ctx, stepCalls } = makeMockCtx({
+      params: { dryRun: true },
+      frames: [
+        makeSnap(["PANEL_MARK"]), // initialSnap
+        makeSnap(["PANEL_MARK"]), // 执行前重读帧
+        makeSnap(["PANEL_MARK"]), // after 帧
+        makeSnap(["PANEL_MARK"]), // 下一轮确认无任务
+      ],
+    });
+    const panelHome = {
+      id: "panel",
+      label: "面板",
+      isHome: (s) => s.has("PANEL_MARK"),
+      route: [],
+      parseTasks: () =>
+        taskDone
+          ? []
+          : [
+              {
+                key: "card|video|0",
+                title: "看视频60秒",
+                kind: "video",
+                seconds: 60,
+                needsClick: false,
+                once: true,
+              },
+            ],
+    };
+    const mainHome = {
+      id: "main",
+      label: "主页",
+      isHome: () => false,
+      route: [],
+      parseTasks: () => [],
+    };
+    const origStep = ctx.log.step;
+    ctx.log.step = async (title, fn, meta) => {
+      if (title.startsWith("第 1 项：")) taskDone = true;
+      return await origStep(title, fn, meta);
+    };
+    const res = await loopMod.runPhasedHomeTasks(ctx, {
+      label: "测试嵌套步骤",
+      isPanelPage: (s) => s.has("PANEL_MARK"),
+      mainLabel: "主页",
+      mainHome,
+      panelLabel: "面板",
+      panelHome,
+      implementedKinds: new Set(["video"]),
+    });
+    assert.equal(res.status, "done");
+    assert.ok(
+      stepCalls.some(
+        (s) => s.stepPath === "面板（从当前停留页开始） / 第 1 项：看视频60秒",
+      ),
+      `未命中预期嵌套 stepPath: ${JSON.stringify(stepCalls)}`,
+    );
+    assert.equal(res.output?.executed, 1);
+    assert.equal(res.output?.dryRun, true);
+  });
+
+  console.log(`runtime-tests 回归: ${passed}/15 通过, 0 失败`);
 }

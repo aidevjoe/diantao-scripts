@@ -136,6 +136,17 @@ export type TaskRunner<TParams extends BaseParams = BaseParams> = (
   home: TaskHome,
 ) => Promise<TaskResult>;
 
+/** 结构化运行产出，供历史记录卡片与通知模板 `{{output.xxx}}` 使用。 */
+export interface EntryOutput extends Record<string, unknown> {
+  page: string;
+  executed: number;
+  okCount: number;
+  failedCount: number;
+  skipped: number;
+  dryRun: boolean;
+  aborted: boolean;
+}
+
 /** 入口返回形状；本期不涉及 waiting / claimed / nextRunAt。 */
 export interface EntryResult {
   status: "done" | "blocked" | "skipped";
@@ -146,4 +157,5 @@ export interface EntryResult {
     skipped: number;
     results: TaskResult[];
   };
+  output?: EntryOutput;
 }

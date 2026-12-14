@@ -207,6 +207,19 @@ export const LIVE_LEAVE_WORDS = ["确定要离开吗", "残忍离开", "继续�
 export const LIVE_LEAVE_HINT_WORDS = ["未完成看直播", "任务还未完成", "离开直播间"];
 export const LIVE_LEAVE_STAY_LABELS = ["继续做任务", "继续观看", "取消"];
 export const LIVE_LEAVE_QUIT_LABELS = ["残忍离开", "狠心离开", "离开"];
+/** 主动退出页面时弹出的离开确认按钮：强文案直接确认离开，弱文案需配合离开确认语境，避免误点无关「确认」。 */
+export const LEAVE_CONFIRM_STRONG_LABELS = ["残忍离开", "狠心离开", "确认离开"] as const;
+export const LEAVE_CONFIRM_CONTEXT_WORDS = [
+  "确定要离开吗",
+  "确定离开",
+  "确认离开",
+  "未完成看直播",
+  "任务还未完成",
+  "离开直播间",
+] as const;
+export const LEAVE_CONFIRM_WEAK_LABELS = ["离开", "确认", "Leave"] as const;
+/** 页面顶部左上角返回按钮文案（仅在导航栏区域匹配，避免误点正文里的「返回顶部」）。 */
+export const TOP_BACK_BUTTON_LABELS = ["返回", "Back"] as const;
 export const LIVE_ROOM_WORDS = ["榜第", "观看", "正在去买", "关注了主播", "直播抽奖", "直播下单"];
 export const LIVE_ROOM_BADGE_WORDS = ["新粉", "铁粉", "V会员"];
 export const SHEET_BUTTON_WORDS = ["加入购物车", "领券购买", "领劵购买", "立即购买", "款式选择", "已选"];

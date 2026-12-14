@@ -2,6 +2,13 @@ import type { ScriptContext, ScreenNode, ScreenSnapshot } from "@pilot/script-sd
 import type { BaseParams, PageSnapshot } from "./types.js";
 import { MAX_FRAMES_PER_LOOP } from "./config.js";
 import { type HumanDelayOptions, type SwipeProfileKind, nextHumanDelayMs, planSwipeGesture } from "./human.js";
+import {
+  LEAVE_CONFIRM_CONTEXT_WORDS,
+  LEAVE_CONFIRM_STRONG_LABELS,
+  LEAVE_CONFIRM_WEAK_LABELS,
+  LIVE_LEAVE_STAY_LABELS,
+  TOP_BACK_BUTTON_LABELS,
+} from "../features/sign-in/words.js";
 
 /**
  * 整页读屏：统一纯 OCR。活动页是图片+动画，控件树常读不到且 dumpHierarchy 慢（偶发卡满 10s
@@ -403,6 +410,97 @@ export function pageFingerprint(snap: PageSnapshot): string {
     .join("|");
 }
 
+/**
+ * 查找「主动离开页面」时的确认退出按钮（残忍离开 / 确认离开 / 离开 / 确认 / Leave）。
+ * 仅在明确要退出页面（如 backUntil / returnToHome / ensureHome 返回）时调用；
+ * 任务进行中的守卫（applyGuards）仍坚持点「继续做任务」绝不离开。
+ */
+export function findLeaveConfirmQuit(snap: PageSnapshot): ScreenNode | null {
+  for (const label of LEAVE_CONFIRM_STRONG_LABELS) {
+    const hit = snap.find(label);
+    if (hit) return hit;
+  }
+  const hasLeaveContext = LEAVE_CONFIRM_CONTEXT_WORDS.some((w) => snap.has(w));
+  if (!hasLeaveContext) return null;
+  for (const node of snap.nodes) {
+    const text = node.text.replace(/\s/g, "");
+    if (!text) continue;
+    if (LIVE_LEAVE_STAY_LABELS.some((stay) => text.includes(stay))) continue;
+    if (LEAVE_CONFIRM_WEAK_LABELS.some((label) => text === label || text.toLowerCase() === label.toLowerCase())) {
+      return node;
+    }
+  }
+  return null;
+}
+
+/**
+ * 在顶部导航栏左上角区域查找显式「返回 / Back」文本按钮。
+ * 严格限定 y <= 14% 且 x <= 35%，避免误点正文里的「返回顶部」或活动卡。
+ */
+export function findTopLeftBackButton(snap: PageSnapshot): ScreenNode | null {
+  const maxY = snap.height * 0.14;
+  const maxX = snap.width * 0.35;
+  return (
+    snap.nodes.find((n) => {
+      const c = nodeCenter(n);
+      if (c.y > maxY || c.x > maxX) return false;
+      const text = n.text.replace(/\s/g, "");
+      if (!text || text.length > 6) return false;
+      return TOP_BACK_BUTTON_LABELS.some(
+        (label) => text === label || text.toLowerCase() === label.toLowerCase(),
+      );
+    }) ?? null
+  );
+}
+
+/**
+ * 估算页面顶部左上角返回箭头坐标（用于禁用 iOS 边缘侧滑且只有图标箭头、无「返回」文字的 H5 活动页，如走路赚元宝）。
+ * 若顶部居中存在页头标题节点，则对齐标题同一水平线的左侧返回位；否则回退到标准导航栏左上角比例位。
+ */
+export function computeHeaderBackPoint(snap: PageSnapshot): { x: number; y: number } {
+  const minY = snap.height * 0.035;
+  const maxY = snap.height * 0.12;
+  const minX = snap.width * 0.25;
+  const maxX = snap.width * 0.75;
+  const heading = snap.nodes
+    .filter((n) => {
+      const c = nodeCenter(n);
+      const text = n.text.trim();
+      return text.length >= 2 && text.length <= 18 && c.y >= minY && c.y <= maxY && c.x >= minX && c.x <= maxX;
+    })
+    .sort((a, b) => nodeCenter(a).y - nodeCenter(b).y)[0];
+  if (heading) {
+    const leftX = Math.max(Math.round(snap.width * 0.055), Math.round(heading.bounds[0] - snap.width * 0.2));
+    return { x: leftX, y: Math.round(nodeCenter(heading).y) };
+  }
+  return { x: Math.round(snap.width * 0.065), y: Math.round(snap.height * 0.072) };
+}
+
+/** 主动退出时若弹出挽留确认框，点击确认离开按钮。 */
+export async function tryConfirmLeaveDialog<T extends BaseParams>(
+  ctx: ScriptContext<T>,
+  snap: PageSnapshot,
+  reason: string,
+): Promise<boolean> {
+  const quit = findLeaveConfirmQuit(snap);
+  if (!quit) return false;
+  return await tapNode(ctx, quit, `${reason}（确认离开挽留弹窗）`);
+}
+
+/** 边缘侧滑未推进页面时，尝试点击顶部左上角返回按钮/返回箭头区域。 */
+export async function tryTapHeaderBackButton<T extends BaseParams>(
+  ctx: ScriptContext<T>,
+  snap: PageSnapshot,
+  reason: string,
+): Promise<boolean> {
+  const backBtn = findTopLeftBackButton(snap);
+  if (backBtn) {
+    return await tapNode(ctx, backBtn, `${reason}（侧滑未退，点击顶部返回按钮）`);
+  }
+  const pt = computeHeaderBackPoint(snap);
+  return await tapPoint(ctx, pt.x, pt.y, `${reason}（侧滑未退，点击页头左上角返回区）`);
+}
+
 export interface BackUntilOptions {
   maxBacks?: number;
   settleFrames?: number;
@@ -427,9 +525,11 @@ export interface BackUntilResult {
  * 导航路径深处（元宝中心→打工主页→面板），goBack 只会越退越远；退到首页 tab 后
  * goBack 已退不动（指纹连续不变），却还在按次数硬退，一路刷屏到超时。
  *
- * 本原语统一给所有"返回循环"加两道保险：
+ * 本原语统一给所有"返回循环"加三道保险：
  * 1. 每次返回后用 pollUntil 等动画落定，命中目标立即停；
- * 2. 页面指纹连续 stallLimit 次不变 → 判定"已到根页面/返回失效"，停手，
+ * 2. 若返回触发挽留确认弹窗（残忍离开/确认离开），确认离开；若系统侧滑未推进页面
+ *    （常见于 iOS 禁用边缘侧滑的 H5 活动页，如走路赚元宝），兜底点击顶部左上角返回区；
+ * 3. 页面指纹连续 stallLimit 次不变 → 判定"已到根页面/返回失效"，停手，
  *    把归位交给主循环的 ensureHome（它沿 route 重新推进，必要时冷启动恢复）。
  *
  * 注意：isTarget 应是"这一层返回能到达的近态"（宿主页 / 集花页），
@@ -458,12 +558,49 @@ export async function backUntil<T extends BaseParams>(
 
   let stagnant = 0;
   let lastFp = pageFingerprint(snap);
+  let headerFallbackUsedForFp: string | null = null;
   let backs = 0;
   for (; backs < maxBacks && !ctx.signal.aborted; backs += 1) {
+    // 当前帧已停在离开挽留弹窗时直接确认离开，无需再发一次系统返回
+    if (await tryConfirmLeaveDialog(ctx, snap, reason)) {
+      const confirmProbe = await pollUntil(ctx, isTarget, { intervalMs, maxFrames: settleFrames });
+      if (confirmProbe.matched) {
+        return { snap: confirmProbe.snap, reached: true, stopped: "reached", backs: backs + 1 };
+      }
+      snap = confirmProbe.snap;
+      const fpAfterConfirm = pageFingerprint(snap);
+      stagnant = fpAfterConfirm === lastFp ? stagnant + 1 : 0;
+      lastFp = fpAfterConfirm;
+      if (stagnant >= stallLimit) {
+        return { snap, reached: false, stopped: "stalled", backs: backs + 1 };
+      }
+      continue;
+    }
+
     await goBack(ctx, reason);
-    const probe = await pollUntil(ctx, isTarget, { intervalMs, maxFrames: settleFrames });
+    let probe = await pollUntil(ctx, isTarget, { intervalMs, maxFrames: settleFrames });
     if (probe.matched) return { snap: probe.snap, reached: true, stopped: "reached", backs: backs + 1 };
-    const fp = pageFingerprint(probe.snap);
+
+    // 返回触发挽留确认弹窗（如直播间/活动页退出时的「残忍离开」/「确认离开」）
+    if (await tryConfirmLeaveDialog(ctx, probe.snap, reason)) {
+      probe = await pollUntil(ctx, isTarget, { intervalMs, maxFrames: settleFrames });
+      if (probe.matched) return { snap: probe.snap, reached: true, stopped: "reached", backs: backs + 1 };
+    }
+
+    let fp = pageFingerprint(probe.snap);
+    // iOS 禁用边缘侧滑的 H5 页（如走路赚元宝）：侧滑未改变页面时，同一画面兜底点一次页头左上角返回区
+    if (fp === lastFp && headerFallbackUsedForFp !== fp) {
+      headerFallbackUsedForFp = fp;
+      await tryTapHeaderBackButton(ctx, probe.snap, reason);
+      probe = await pollUntil(ctx, isTarget, { intervalMs, maxFrames: settleFrames });
+      if (probe.matched) return { snap: probe.snap, reached: true, stopped: "reached", backs: backs + 1 };
+      if (await tryConfirmLeaveDialog(ctx, probe.snap, reason)) {
+        probe = await pollUntil(ctx, isTarget, { intervalMs, maxFrames: settleFrames });
+        if (probe.matched) return { snap: probe.snap, reached: true, stopped: "reached", backs: backs + 1 };
+      }
+      fp = pageFingerprint(probe.snap);
+    }
+
     if (fp === lastFp) {
       stagnant += 1;
       if (stagnant >= stallLimit) {
@@ -472,6 +609,7 @@ export async function backUntil<T extends BaseParams>(
       }
     } else {
       stagnant = 0;
+      headerFallbackUsedForFp = null;
     }
     lastFp = fp;
     snap = probe.snap;

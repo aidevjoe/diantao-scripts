@@ -59,12 +59,24 @@ export async function runHomeTasks<T extends HomeLoopParams>(
   options: HomeLoopOptions,
 ): Promise<EntryResult> {
   const { home, implementedKinds } = options;
+  const dryRun = Boolean(ctx.params.dryRun);
   let firstSnap = options.initialSnap;
   if (ctx.signal.aborted) {
-    return { status: "skipped", reason: "任务启动前已取消", summary: "启动前已取消" } satisfies EntryResult;
+    return {
+      status: "skipped",
+      reason: "任务启动前已取消",
+      summary: "启动前已取消",
+      output: {
+        page: home.label,
+        executed: 0,
+        okCount: 0,
+        failedCount: 0,
+        skipped: 0,
+        dryRun,
+        aborted: true,
+      },
+    } satisfies EntryResult;
   }
-
-  const dryRun = Boolean(ctx.params.dryRun);
   // 平台按 taskKinds 过滤执行时可能注入数组；需与本入口实际实现类型取交集，避免未实现类型混入。
   const allowedKinds = Array.isArray(ctx.params.taskKinds)
     ? new Set(ctx.params.taskKinds.filter((k) => implementedKinds.has(k)))
@@ -102,6 +114,15 @@ export async function runHomeTasks<T extends HomeLoopParams>(
           status: "skipped",
           reason: `归位${home.label}失败`,
           summary: `未能进入${home.label}，本期不执行任务`,
+          output: {
+            page: home.label,
+            executed: 0,
+            okCount: 0,
+            failedCount: 0,
+            skipped: 0,
+            dryRun,
+            aborted: ctx.signal.aborted,
+          },
         } satisfies EntryResult;
       }
       ctx.log.decide("无法回到任务页，本次停止", `已完成 ${executed} 条，先收手`);
@@ -219,25 +240,34 @@ export async function runHomeTasks<T extends HomeLoopParams>(
         ctx.log.debug("重读帧丢了目标卡，探测帧重新定位后执行", { 标题: target.title });
       }
 
-      ctx.log.info(`开始第 ${executed + 1} 项：${target.title}`, {
-        类型: target.kind,
-        页面: home.label,
-        预计用时: target.seconds ? `${target.seconds} 秒` : undefined,
-      });
-
       if (target.once) attemptedOnce.add(target.key);
       if (target.maxAttempts) attemptCounts.set(target.key, (attemptCounts.get(target.key) ?? 0) + 1);
-      const result = await runTask(ctx, target.kind, liveTarget, relookupFrame, home);
-      const after = await readFrame(ctx);
-      const verified = result.ok && verifyTask(liveTarget, relookupFrame, after, result, home);
+      const taskIndex = executed + 1;
+      const taskMeta: Record<string, unknown> = {
+        类型: target.kind,
+        页面: home.label,
+        ...(target.seconds ? { 预计用时: `${target.seconds} 秒` } : {}),
+      };
+      await ctx.log.step(
+        `第 ${taskIndex} 项：${target.title}`,
+        async () => {
+          const result = await runTask(ctx, target.kind, liveTarget, relookupFrame, home);
+          const after = await readFrame(ctx);
+          const verified = result.ok && verifyTask(liveTarget, relookupFrame, after, result, home);
 
-      results.push({
-        ...result,
-        ok: verified,
-        evidence: verified ? result.evidence : `核验未通过：${result.evidence || "无完成证据"}`,
-      });
-      executed += 1;
-      ctx.log.decide(verified ? `第 ${executed} 项完成：${target.title}` : `第 ${executed} 项未完成：${target.title}`, result.evidence);
+          results.push({
+            ...result,
+            ok: verified,
+            evidence: verified ? result.evidence : `核验未通过：${result.evidence || "无完成证据"}`,
+          });
+          executed += 1;
+          ctx.log.decide(
+            verified ? `第 ${executed} 项完成：${target.title}` : `第 ${executed} 项未完成：${target.title}`,
+            result.evidence,
+          );
+        },
+        taskMeta,
+      );
       continue;
     }
 
@@ -309,6 +339,7 @@ export async function runHomeTasks<T extends HomeLoopParams>(
     await recordTaskRun(ctx, home.id, { executed, skipped: results.length - executed, aborted, results });
   }
   const okCount = results.filter((r) => r.ok).length;
+  const skippedCount = results.length - executed;
   const summary = aborted
     ? `已中止（已完成 ${executed} 条，核验通过 ${okCount} 条）`
     : noTaskYet
@@ -319,7 +350,16 @@ export async function runHomeTasks<T extends HomeLoopParams>(
     status: "done",
     ...(aborted ? { reason: "收到中止信号" } : {}),
     summary,
-    data: { executed, skipped: results.length - executed, results },
+    data: { executed, skipped: skippedCount, results },
+    output: {
+      page: home.label,
+      executed,
+      okCount,
+      failedCount: executed - okCount,
+      skipped: skippedCount,
+      dryRun,
+      aborted,
+    },
   } satisfies EntryResult;
 }
 
@@ -345,8 +385,22 @@ export async function runPhasedHomeTasks<T extends HomeLoopParams>(
   ctx: ScriptContext<T>,
   options: PhasedHomeOptions,
 ): Promise<EntryResult> {
+  const dryRun = Boolean(ctx.params.dryRun);
   if (ctx.signal.aborted) {
-    return { status: "skipped", reason: "任务启动前已取消", summary: "启动前已取消" };
+    return {
+      status: "skipped",
+      reason: "任务启动前已取消",
+      summary: "启动前已取消",
+      output: {
+        page: options.label,
+        executed: 0,
+        okCount: 0,
+        failedCount: 0,
+        skipped: 0,
+        dryRun,
+        aborted: true,
+      },
+    };
   }
 
   const initialSnap = await readFrame(ctx);
@@ -367,12 +421,16 @@ export async function runPhasedHomeTasks<T extends HomeLoopParams>(
 
   for (const [index, phase] of phases.entries()) {
     if (ctx.signal.aborted) break;
-    ctx.log.info(`${options.label} · ${phase.label}`, { 阶段: `${index + 1}/${phases.length}` });
-    const result = await runHomeTasks(ctx, {
-      home: phase.home,
-      implementedKinds: options.implementedKinds,
-      ...(index === 0 ? { initialSnap } : {}),
-    });
+    const result = await ctx.log.step(
+      phase.label,
+      () =>
+        runHomeTasks(ctx, {
+          home: phase.home,
+          implementedKinds: options.implementedKinds,
+          ...(index === 0 ? { initialSnap } : {}),
+        }),
+      { 页面: options.label, 阶段: `${index + 1}/${phases.length}` },
+    );
     if (index === 0) {
       firstStatus = result.status;
       firstReason = result.reason;
@@ -382,6 +440,7 @@ export async function runPhasedHomeTasks<T extends HomeLoopParams>(
   }
 
   const okCount = allResults.filter((r) => r.ok).length;
+  const skippedCount = allResults.length - totalExecuted;
   const aborted = ctx.signal.aborted;
   return {
     status: firstStatus === "skipped" && totalExecuted === 0 ? "skipped" : "done",
@@ -393,6 +452,15 @@ export async function runPhasedHomeTasks<T extends HomeLoopParams>(
     summary: aborted
       ? `${options.label}已中止：执行 ${totalExecuted} 项，核验通过 ${okCount} 项`
       : `${options.label}：执行 ${totalExecuted} 项，核验通过 ${okCount} 项`,
-    data: { executed: totalExecuted, skipped: allResults.length - totalExecuted, results: allResults },
+    data: { executed: totalExecuted, skipped: skippedCount, results: allResults },
+    output: {
+      page: options.label,
+      executed: totalExecuted,
+      okCount,
+      failedCount: totalExecuted - okCount,
+      skipped: skippedCount,
+      dryRun,
+      aborted,
+    },
   };
 }

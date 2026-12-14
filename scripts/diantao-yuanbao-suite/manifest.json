@@ -2,6 +2,7 @@
   "id": "diantao.yuanbao-suite",
   "name": "点淘 · 元宝任务套件",
   "version": "1.15.0",
+  "minPilotVersion": "0.5.0",
   "entry": "src/index.ts",
   "author": "Joe",
   "repository": "https://github.com/aidevjoe/diantao-scripts",

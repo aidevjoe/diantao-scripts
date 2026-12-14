@@ -11,7 +11,7 @@ import {
 } from "./config.js";
 import { BOTTOM_TAB_Y_RATIO } from "../features/sign-in/words.js";
 import { findBottomTab, findTitleEntry, isNearPoint } from "./matcher.js";
-import { goBack, pageFingerprint, readFrame, settle, swipeRatio, swipeUp, tapNode } from "./screen.js";
+import { goBack, pageFingerprint, readFrame, settle, swipeRatio, swipeUp, tapNode, tryConfirmLeaveDialog, tryTapHeaderBackButton } from "./screen.js";
 import { applyGuards } from "./guard.js";
 import type { BaseParams, NavStop, PageSnapshot, TaskHome } from "./types.js";
 import { inGoldCenter, isDiantaoHome } from "./page-detect.js";
@@ -249,7 +249,17 @@ export async function ensureHome<T extends BaseParams>(
     if (isTargetApp(snap.packageName) && !isRootPage) {
       const before = pageFingerprint(snap);
       await goBack(ctx, "当前页没找到入口，返回上一页再找");
-      const backSnap = await settle(ctx, 1400);
+      let backSnap = await settle(ctx, 1400);
+      if (await tryConfirmLeaveDialog(ctx, backSnap, "归位返回上一页")) {
+        backSnap = await settle(ctx, 1000);
+      } else if (pageFingerprint(backSnap) === before) {
+        // iOS 部分 H5 活动页禁用侧滑返回时，兜底点击顶部左上角返回区
+        await tryTapHeaderBackButton(ctx, backSnap, "归位返回上一页");
+        backSnap = await settle(ctx, 1400);
+        if (await tryConfirmLeaveDialog(ctx, backSnap, "归位返回上一页")) {
+          backSnap = await settle(ctx, 1000);
+        }
+      }
       if (pageFingerprint(backSnap) !== before) {
         clicked = [];
         r = await tryDirectTarget(ctx, backSnap, clicked, false, home);
