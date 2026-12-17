@@ -1,8 +1,8 @@
 {
   "id": "diantao.yuanbao-suite",
   "name": "点淘 · 元宝任务套件",
-  "version": "1.15.0",
-  "minPilotVersion": "0.5.0",
+  "version": "1.16.0",
+  "minPilotVersion": "0.10.0",
   "entry": "src/index.ts",
   "author": "Joe",
   "repository": "https://github.com/aidevjoe/diantao-scripts",
@@ -21,7 +21,7 @@
     "浏览",
     "收集花朵"
   ],
-  "triggerMode": "queue",
+  "triggerMode": "standard",
   "platforms": [
     "android",
     "ios"
@@ -97,7 +97,7 @@
       "name": "签到赢元宝",
       "exportName": "signInTasks",
       "description": "归位签到页 → 解析任务卡 → 执行视频/直播/浏览/查看宝贝/集花 → 核验",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "platforms": [
         "android",
         "ios"
@@ -140,13 +140,13 @@
       "name": "睡觉赚元宝",
       "exportName": "sleepTasks",
       "description": "归位睡觉页 → 解析气泡任务 → 按类型执行视频/直播/浏览/查看宝贝/集花 → 核验",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "platforms": [
         "android",
         "ios"
       ],
-      "defaultEnabled": false,
-      "defaultInQueue": false,
+      "defaultEnabled": true,
+      "defaultInQueue": true,
       "taskKinds": [
         {
           "id": "video",
@@ -183,13 +183,13 @@
       "name": "打工赚元宝",
       "exportName": "workTasks",
       "description": "归位打工页 → 主页商城体力卡/滑动浏览 → 得体力面板的视频/直播/集花 → 核验",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "platforms": [
         "android",
         "ios"
       ],
-      "defaultEnabled": false,
-      "defaultInQueue": false,
+      "defaultEnabled": true,
+      "defaultInQueue": true,
       "taskKinds": [
         {
           "id": "video",
@@ -218,13 +218,13 @@
       "name": "领元宝兑权益",
       "exportName": "rightsTasks",
       "description": "归位领元宝兑权益页 → 切到快速领 tab → 做当前可见任务 → 核验",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "platforms": [
         "android",
         "ios"
       ],
-      "defaultEnabled": false,
-      "defaultInQueue": false,
+      "defaultEnabled": true,
+      "defaultInQueue": true,
       "taskKinds": [
         {
           "id": "video",
@@ -261,13 +261,13 @@
       "name": "看短剧赚元宝",
       "exportName": "dramaTasks",
       "description": "归位点淘首页 → 短剧 → 赚元宝面板 → 解析任务卡 → 执行直播/浏览/视频/查看宝贝/集花 → 核验",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "platforms": [
         "android",
         "ios"
       ],
-      "defaultEnabled": false,
-      "defaultInQueue": false,
+      "defaultEnabled": true,
+      "defaultInQueue": true,
       "taskKinds": [
         {
           "id": "video",
@@ -304,13 +304,13 @@
       "name": "走路赚元宝",
       "exportName": "walkTasks",
       "description": "归位走路赚元宝页 → 主页底部滑动浏览 → 赚步数面板的直播/视频/浏览/集花 → 核验",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "platforms": [
         "android",
         "ios"
       ],
-      "defaultEnabled": false,
-      "defaultInQueue": false,
+      "defaultEnabled": true,
+      "defaultInQueue": true,
       "taskKinds": [
         {
           "id": "video",
@@ -347,13 +347,13 @@
       "name": "摇一摇赚元宝",
       "exportName": "shakeTasks",
       "description": "归位摇一摇赚元宝页 → 主页底部滑动浏览 → 赚次数面板的直播/视频/浏览/集花 → 核验",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "platforms": [
         "android",
         "ios"
       ],
-      "defaultEnabled": false,
-      "defaultInQueue": false,
+      "defaultEnabled": true,
+      "defaultInQueue": true,
       "taskKinds": [
         {
           "id": "video",

@@ -17,9 +17,9 @@ description: >-
 ## 6 阶段开发闭环
 
 ### 第 1 步：需求收敛与形态选型
-1. 明确目标平台（`android` / `ios` / `headless`）与调度模式（`manual` / `queue` / `cooldown` / `hybrid`）：
+1. 明确目标平台（`android` / `ios` / `headless`）与触发协议（`standard` 常规任务 / `cooldown` 冷却巡检；需默认加入一键批量队列时声明 `defaultInQueue: true`）：
    - **真机脚本**（`android` / `ios`）：需要操控 App UI、控件树或 OCR 识别。
-   - **无设备脚本**（`headless`）：仅使用 `ctx.http`、`ctx.env`、`ctx.crypto`、`ctx.store`、`ctx.notify`，无需绑定物理设备。
+   - **无设备脚本**（`headless`）：仅使用 `ctx.http`、`ctx.env`、`ctx.crypto`、`ctx.store`、`ctx.notify`、`ctx.interact`，无需绑定物理设备。
 2. 判断脚本形态：
    - **独立单任务**：使用单文件骨架（`npm run new -- <author>.<name>` 或加 `--headless`）。
    - **多任务共用公共代码**：使用多入口套件（`npm run new -- <author>.<app>-suite --suite`，无设备套件加 `--headless`），在 `entries[]` 暴露独立子任务。
@@ -47,9 +47,9 @@ description: >-
 2. 运行脚手架：
    ```bash
    # 真机脚本
-   npm run new -- <author>.<name> [--suite] [--mode manual|queue|cooldown|hybrid] [--platforms android,ios]
+   npm run new -- <author>.<name> [--suite] [--mode standard|cooldown] [--platforms android,ios]
    # 无设备（Headless）脚本
-   npm run new -- <author>.<name> --headless [--suite] [--mode manual|queue|cooldown|hybrid]
+   npm run new -- <author>.<name> --headless [--suite] [--mode standard|cooldown]
    ```
 3. 按需精简 `permissions`（只声明实际调用的最小权限集），详情见 [`references/manifest-guide.md`](./references/manifest-guide.md)。
 4. 若脚本依赖新版 Pilotlight 才引入的 SDK API 或字段，在 `manifest.json` 中声明 `minPilotVersion`；对外发布且提高最低宿主版本时，可用 `npm run release -- scripts/<folder> minor --min-pilot <x.y.z>` 并在同目录维护 `compat-releases.json`，让旧宿主自动降级安装兼容历史版。
@@ -63,14 +63,16 @@ description: >-
 - **有依据的动作必须留痕**：关键判定用 `ctx.log.decide(结论, 原因?, 元数据?)`，关键动作/请求用 `ctx.log.act(动作, 原因?, 元数据?)`；多阶段流程可用 `ctx.log.step(标题, fn)` 自动记录步骤路径与耗时，`ctx.log.child(bindings)` 附加公共元数据，运行期获取的临时敏感值调用 `ctx.log.redact(secret)` 动态脱敏（`console.*` 也会自动桥接）。
 - **冷却任务规范返回 `ScriptRunOutcome`**：返回 `nextRunAfterSec` 或 `nextRunAt` + `status` (`"waiting" | "claimed" | "blocked"`)。
 - **严格遵守 L2 沙箱边界**：不要引入第三方 npm 运行时依赖或访问宿主本地文件；外网请求必须声明 `"http.outbound"` 并调用 `ctx.http.*`（沙箱内全局 `fetch` 已禁用）。
+- **远程命令用 `ctx.ssh.exec` 且只按主机配置名引用**：需在宿主 **设置 → SSH 主机** 预置主机并声明高风险权限 `"ssh.exec"`；`target` 传主机配置名称，绝不在源码里写主机地址、用户名或密钥。命令为宿主侧非交互式单条执行、全程审计，链路本地/云元数据地址会被拦截，试运行时跳过真实连接。详见 [`references/patterns-and-pitfalls.md`](./references/patterns-and-pitfalls.md)。
 
 ### 第 5 步：零真机 Mock 与静态门禁
 1. 本地模拟遍历核心分支（如需测试基于 `ctx.run.pilotVersion` 的版本分支，可设置 `PILOT_VERSION=<x.y.z>`）：
    ```bash
-   # 真机脚本 Mock 试跑
+   # 真机脚本 Mock 试跑（支持 --screen-mock <file.json> 多帧序列回放）
    npm run dev:run -- scripts/<folder> --texts "立即签到,跳过" --params '{"dryRun":true}'
-   # 无设备脚本 Mock 试跑（自动拦截 ctx.device / ctx.screen 误用）
+   # 无设备脚本 Mock 试跑（支持 --http-record / --http-mock / --strict-http-mock 与 CI 断言）
    npm run dev:run -- scripts/<folder> --headless --env '{"API_TOKEN":"demo"}' --dry-run
+   npm run dev:run -- scripts/<folder> --headless --http-mock fixtures/http.json --strict-http-mock --expect-status success --expect-output '{"ok":true}' --expect-http-calls ">=1"
    # 多入口套件通过 --entry 指定子任务 id 或 exportName
    npm run dev:run -- scripts/<folder> --entry <entryExport> --texts "15分后可领"
    ```

@@ -27,9 +27,12 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.run` | 运行元信息与产出上报：`{ runId, entryId?, dryRun, targetKind, targetId, startedAt, pilotVersion, account?, setOutput, saveArtifact }` | 无 |
 | `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` / `step` / `child` / `redact` 结构化日志 | 无 |
 | `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
-| `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` |
-| `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
-| `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制） | `http.outbound` |
+| `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus` / `set` / `setCurrent`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` / `env.write` |
+| `ctx.notify` | 通过控制面渠道发送告警通知（`send`） | `notify.send` |
+| `ctx.interact` | 必达可交互审批与动态表单输入（`waitForApproval` / `requestApproval`） | `notify.send` |
+| `ctx.ai` | BYOK 多模型 AI 推理与视觉兜底（`capabilities` / `ask` / `vision` / `locate`） | `ai.invoke`（`capabilities` 免权限） |
+| `ctx.ssh` | 受控远程 SSH 非交互式命令执行（`exec`，仅限「设置 → SSH 主机」托管的命名配置） | `ssh.exec` |
+| `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制 + 可选 `impersonate` TLS/HTTP2 指纹模拟） | `http.outbound` |
 | `ctx.crypto` | 零权限本地加解密：`md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes` | 无 |
 | `ctx.params` | 运行时传入的参数对象（由 `manifest.json` 的 `params` 渲染表单或命令行指定） | 无 |
 
@@ -38,7 +41,7 @@ export default defineScript<{ dryRun?: boolean }>({
 ## 2. 核心高频 API 用法
 
 ### 设备控制 `ctx.device`
-- `const info = await ctx.device.info()` → `{ deviceId, platform: "android" | "ios", name, width, height }`
+- `const info = await ctx.device.info()` / `size()` → `{ deviceId, platform: "android" | "ios", name, width, height }` / `{ width, height }`
 - `const app = await ctx.device.currentApp()` → 当前前台包名 / Bundle ID
 - `await ctx.device.app.start(pkg, url?)` / `stop(pkg)` / `openUrl(url, pkg?)` / `waitFor(pkgOrRegex, timeoutMs?)`
 - `await ctx.device.click(x, y)` / `longClick(x, y, durationMs?)` / `doubleClick(x, y, intervalMs?)`
@@ -69,9 +72,15 @@ export default defineScript<{ dryRun?: boolean }>({
 - `await ctx.env.get("API_KEY")` / `await ctx.env.list("MY_COOKIE")` — 读取 `manifest.accountEnv` / `manifest.allowedEnv` 白名单内的已启用凭据（自动对后续日志脱敏）
 - `await ctx.env.markCurrent("expired", "401 Unauthorized")` — 在 `accountEnv` 多账号脚本中直接回写当前账号状态（无需手动传 `envId`）
 - `await ctx.env.markStatus(entry.id, "expired", "401 Unauthorized")` — 非 `accountEnv` 场景按 `entry.id` 回写凭据失效状态并在控制台标红
+- `await ctx.env.set("MY_COOKIE", freshValue, { id?, remark?, tags?, enabled? })` / `await ctx.env.setCurrent(freshValue)` — 需高危权限 `env.write`，受控写回白名单内凭据的新值并自动重置为 `active`（返回 `ScriptEnvEntry`，立即脱敏，dry-run 仅写内存）
 - `ctx.run` → `{ runId, entryId?, dryRun, targetKind, targetId, startedAt, pilotVersion, account?: { envId, envName, remark?, tags? } }`（可用 `pilotVersion` 或能力探测实现旧宿主渐进兼容）
 - `ctx.run.setOutput({ signedIn: true, pointsDelta: 50, balance: 1280 })` — 增量写入结构化产出（上限 64 KB，自动脱敏），用于历史卡片、多账号批次对比表与通知模板 `{{output.balance}}`
 - `await ctx.run.saveArtifact("done.png", await ctx.device.screenshot(), "image/png")` — 保存截图或 JSON/CSV 附件（单文件 ≤ 5 MB，单次最多 10 个），随历史过期自动清理
+
+### 通知与可交互审批表单 `ctx.notify` / `ctx.interact`
+- `await ctx.notify.send(msg)` — 发送纯文本或 `{ title?, body, level?, actionUrl? }` 多渠道告警（dry-run 不推送）
+- `const res = await ctx.interact.waitForApproval({ title, body?, fields?, actions, timeoutMs?, level? })` — 模式 A：发送必达审批通知（绕过规则与静默期），支持自定义最多 12 个动态表单字段（`text` / `password` / `textarea` / `number` / `boolean` / `select` / `multiselect`，`password` 自动脱敏），阻塞等待用户提交并返回 `{ approvalId, status, action?, values?, resolvedBy?, waitedMs }`（动作支持 `confirm?`、`skipValidation?`）
+- `const { approvalId, expiresAt } = await ctx.interact.requestApproval({ title, body?, fields?, payload?, actions, ttlMs?, level? })` — 模式 B：发送必达审批后立即返回；动作设置 `callback: true` 时自动回调当前脚本与原目标的 `onApproval(ctx, approval)` 钩子（`approval` 含 `{ approvalId, action, values, payload, resolvedBy, sourceRunId }`，不污染 `ctx.params`；若未定义 `onApproval` 则回退调用 `run(ctx)`）；也可使用 `runScript: { scriptId?, entryId?, targetKind?, targetId?, params? }` 触发其他脚本或指定子入口（`password` 值自动注入沙箱脱敏）
 
 ### 结构化日志 `ctx.log`
 - `ctx.log.decide(decision, reason?, meta?)` → 记录状态判定及可选依据（`kind: "decision"`）
@@ -83,11 +92,14 @@ export default defineScript<{ dryRun?: boolean }>({
 
 ### 受控外网 `ctx.http` 与内置加解密 `ctx.crypto`
 ```ts
-// 1. CookieJar 会话 + Form/Multipart + 指数退避重试 + 二进制下载
-const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
+// 1. CookieJar 会话 + Form/Multipart + 指数退避重试 + 二进制下载 + 可选 TLS/HTTP2 指纹模拟
+const session = ctx.http.createSession({
+  baseUrl: "https://api.example.com",
+  impersonate: "chrome", // 可选："chrome" | "firefox" | "okhttp" | "ios18" | false
+});
 await session.postForm("/login", { user: "alice" }, { retries: 2 });
 const data = await session.postJson<{ ok: boolean }>("/hook", { runId: ctx.run.runId });
-const img = await session.fetch("/captcha.png", { responseType: "bytes" });
+const img = await session.fetch("/captcha.png", { responseType: "bytes", impersonate: false });
 
 // 2. 零权限本地加解密（无 RPC 配额消耗）
 const sign = ctx.crypto.hmac("sha256", "secret", `${Date.now()}:${ctx.crypto.randomUUID()}`);
@@ -95,7 +107,16 @@ const enc = ctx.crypto.aesEncrypt("hi", ctx.crypto.sha256("k").slice(0, 32), {
   algorithm: "aes-256-gcm",
 });
 ```
-单次超时上限 `30_000ms`，响应体上限 2 MiB（超限抛 `RESPONSE_TOO_LARGE`），仅支持 `http/https`，私网/回环地址会被拒绝。
+单次超时默认 `30_000ms`（上限默认 `60_000ms`，可配至 `300_000ms`），响应体上限 2 MiB（超限抛 `RESPONSE_TOO_LARGE`），仅支持 `http/https`，私网/回环地址会被拒绝；启用 `impersonate` 时避免手动覆写冲突的 `User-Agent`/`Sec-CH-UA` 请求头。
+
+### BYOK AI 推理与视觉兜底 `ctx.ai`
+- `const caps = await ctx.ai.capabilities()` → `{ text, vision, remainingCalls, maxCallsPerRun, tiers }`（免权限，用于优雅降级与配额感知）
+- `await ctx.ai.ask(prompt, { json?: boolean, jsonSchema?, tier?: "fast" | "balanced" | "strong", reasoning?: "off" | "low" | "medium" | "high", system?, temperature?, maxTokens?, timeoutMs? })` → 文本问答/结构化提取（入参自动脱敏 `ctx.env` 凭据，思考过程提取至 `result.reasoning`）
+- `await ctx.ai.vision(prompt, { image?: Uint8Array, mimeType?, json?, jsonSchema?, tier?, reasoning?, system? })` → 识图判断（设备模式下省略 `image` 自动截屏，需 `device.read`）
+- `await ctx.ai.locate(target, { hint?, image?, mimeType?, minConfidence?: 0.5, tier?, reasoning? })` → 视觉定位元素并返回 `{ found, x?, y?, normalizedX?, normalizedY?, confidence, reason?, reasoning? }`；无视觉模型时抛 `AI_VISION_NOT_CONFIGURED` / `AI_VISION_UNSUPPORTED`
+
+### 受控远程 SSH 执行 `ctx.ssh`
+- `await ctx.ssh.exec(target, command, { cwd?, env?, timeoutMs?, maxOutputBytes? })` → `{ exitCode, signal?, stdout, stderr, durationMs, truncated, dryRun? }`（需高危权限 `ssh.exec`；`target` 必须严格匹配「设置 → SSH 主机」中的配置名称，禁止传裸 IP/ID；自动凭据脱敏、TOFU 首次连接自动固定指纹、全量审计与 dry-run 模拟）
 
 ---
 
