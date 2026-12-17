@@ -18,7 +18,7 @@ import { REWARD_DONE_WORDS } from "../features/sign-in/words.js";
  *
  * 真机 OCR 把它拆成两个节点：「3万元宝+…滑动浏刘览」(浏览误识成浏刘览、粘着商品价格)
  * 在 (798,1009)，独立的「4秒」在 (985,1052)——y 差 43px、x 差 187px。
- * 单节点读不到完整浮泡，通用 bubbleLines 又因 y 差 >20 拼不起来。
+ * 单节点未读取到完整浮泡，通用 bubbleLines 又因 y 差 >20 拼不起来。
  * 所以这里单独实现：找到含「滑动/浏览」的节点，再在它右下方邻近区找独立秒数节点。
  */
 function findMallBrowsePill(snap: PageSnapshot): { text: string; seconds: number | null } | null {
@@ -62,7 +62,7 @@ export const runMallEnergy: TaskRunner = async (ctx, task, before, home) => {
   const result: TaskResult = { ok: false, kind: "mall-energy", title: task.title, evidence: "" };
   const entry = task.titleNode ?? task.action;
   if (!entry) {
-    return { ...result, reason: "没读到商城体力卡位置" };
+    return { ...result, reason: "未识别到商城体力卡位置" };
   }
 
   let completedRounds = 0;
@@ -79,7 +79,7 @@ export const runMallEnergy: TaskRunner = async (ctx, task, before, home) => {
           intervalMs: PAGE_TRANSITION_INTERVAL_MS,
         });
 
-    // 浮标渲染比页面慢：头一帧读不到就再等两帧，不能就此放弃。
+    // 浮标渲染比页面慢：头一帧未读取到就再等两帧，不能就此放弃。
     let pill = findMallBrowsePill(snap);
     for (let probe = 0; probe < 2 && !pill && !ctx.params.dryRun; probe += 1) {
       snap = await settle(ctx, 1000);
@@ -89,12 +89,12 @@ export const runMallEnergy: TaskRunner = async (ctx, task, before, home) => {
     const started = Date.now();
     let swipes = 0;
     // 发奖 toast 是最硬信号，优先级最高：滑到一半也可能弹「恭喜完成任务，获得50体力」，
-    // 此时即便浮标还在也是本轮做完了，立即停手，不再空滑。
+    // 此时即便浮标还在也是本轮做完了，立即停止，不再无效滑动。
     let rewardToastSeen = REWARD_DONE_WORDS.some((w) => snap.has(w));
     while (pill && swipes < MALL_ENERGY_MAX_SWIPES && Date.now() - started < MALL_ENERGY_WALL_MS && !ctx.signal.aborted) {
       const guard = await applyGuards(ctx, snap);
-      if (guard === "captcha") {
-        return { ...result, reason: "验证码停手" };
+      if (guard === "stop") {
+        return { ...result, reason: "命中风控限制，已停止" };
       }
       if (guard === "handled") {
         snap = await readFrame(ctx);
@@ -113,7 +113,7 @@ export const runMallEnergy: TaskRunner = async (ctx, task, before, home) => {
       snap = await settleRandom(ctx, MALL_ENERGY_SWIPE_MIN_MS, MALL_ENERGY_SWIPE_MAX_MS);
       pill = findMallBrowsePill(snap);
 
-      // 浮标一帧读不到就判滑满太松：真机 OCR 常漏读一帧，实际还剩好几秒。
+      // 浮标一帧未读取到就判滑满太松：真机 OCR 常漏读一帧，实际还剩好几秒。
       // 多读 2 帧确认，且要求最后一次读到的秒数已降到低位（≤2），才是真滑满。
       if (!pill) {
         let reappeared = false;
@@ -138,8 +138,8 @@ export const runMallEnergy: TaskRunner = async (ctx, task, before, home) => {
     const lastSecond = observedSeconds[observedSeconds.length - 1] ?? null;
     // 判定优先级：
     // ① 发奖 toast（「恭喜完成任务，获得N体力」）是硬信号——截图证据真机确实弹了，
-    //    但 OCR 会漏读，所以读到就认，读不到走兜底。
-    // ② 兜底：浮标多帧确认消失 + 确实滑过 + 最后秒数已到低位。
+    //    但 OCR 会漏读，所以读到就认，未读取到走回退。
+    // ② 回退：浮标多帧确认消失 + 确实滑过 + 最后秒数已到低位。
     //    步进有平台差异：Android 一次滑 1~2 秒（10→0 约 9 次），iOS 一次滑 2~3 秒
     //    （真机 10→7→3 滑 3 次就浮标消失），所以低位放宽到 ≤3（+1 秒偏移容差）。
     //    秒数仍高（如 7）就浮标消失属漏读，继续滑，不虚报。
@@ -188,6 +188,6 @@ export const runMallEnergy: TaskRunner = async (ctx, task, before, home) => {
   result.evidence = ok
     ? `元宝商城体力卡完成 ${completedRounds} 轮，滑 ${totalSwipes} 次，浮标 ${observedSeconds[0]}→${observedSeconds[observedSeconds.length - 1] ?? 0}`
     : "商城体力卡没滑满浮标，不虚报领奖";
-  if (!ok) result.reason = "滑满浮标前已停手，不虚报领奖";
+  if (!ok) result.reason = "滑满浮标前已停止，不虚报领奖";
   return result;
 };

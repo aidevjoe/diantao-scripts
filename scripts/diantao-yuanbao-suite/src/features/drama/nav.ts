@@ -40,6 +40,35 @@ export function findDramaTopTab(snap: PageSnapshot): ScreenNode | null {
 }
 
 /**
+ * 定位点淘首页顶部频道 tab（归位时常用「推荐」切回信息流）。
+ * 真机 2026-12-17：OCR 常把整条频道栏并成一个节点「关注直播推荐短剧视频」，
+ * 精确等于「推荐」永远找不到；合并节点按字符中心比例估算 x（同 findDramaTopTab）。
+ */
+export function findHomeTopTab(snap: PageSnapshot, label: string): ScreenNode | null {
+  const topNodes = snap.nodes.filter((n) => nodeY(n) <= snap.height * TOP_TAB_MAX_Y_RATIO);
+
+  const exact = topNodes.find((n) => cleanNodeText(n) === label);
+  if (exact) return exact;
+
+  const merged = topNodes.find((n) => cleanNodeText(n).includes(label));
+  if (!merged) return null;
+
+  const compact = cleanNodeText(merged);
+  const idx = compact.indexOf(label);
+  if (idx < 0 || compact.length === 0) return merged;
+
+  const [left, top, right, bottom] = merged.bounds;
+  const centerRatio = (idx + label.length / 2) / compact.length;
+  const x = Math.round(left + (right - left) * centerRatio);
+  const y = Math.round((top + bottom) / 2);
+  return {
+    ...merged,
+    text: label,
+    center: { x, y },
+  };
+}
+
+/**
  * 定位短剧页右侧「赚元宝」悬浮入口。
  */
 export function findDramaEarnFloat(snap: PageSnapshot): ScreenNode | null {

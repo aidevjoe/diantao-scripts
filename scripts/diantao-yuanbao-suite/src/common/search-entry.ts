@@ -25,7 +25,7 @@ function findExactSubmit(snap: PageSnapshot, labels: readonly string[]): ScreenN
 }
 
 /**
- * 通用搜索落地页交互：等待落地页稳定 → 点大搜索框唤起键盘 → 等聚焦 → 输入中性词 → 点提交或回车 → 空提交兜底重试。
+ * 通用搜索落地页交互：等待落地页稳定 → 点大搜索框唤起键盘 → 等聚焦 → 输入中性词 → 点提交或回车 → 空提交回退重试。
  * 统一响应 `ctx.signal.aborted` 与 `ctx.params.dryRun`，避免各搜索任务重复编写且漏掉保护。
  */
 export async function performSearchSubmit<T extends BaseParams>(
@@ -56,7 +56,7 @@ export async function performSearchSubmit<T extends BaseParams>(
     if (input) {
       await tapNode(ctx, input, "点落地页「输入想买的商品」大搜索框，唤起键盘");
     } else {
-      ctx.log.decide("没读到搜索框", "按屏幕中间位置点大搜索框", {
+      ctx.log.decide("未识别到搜索框", "按屏幕中间位置点击主搜索框", {
         texts: snap.nodes.slice(0, 12).map((n) => n.text),
       });
       await tapRatio(ctx, 0.5, 0.5, snap, "点落地页大搜索框");
@@ -75,12 +75,12 @@ export async function performSearchSubmit<T extends BaseParams>(
     if (submit) {
       await tapNode(ctx, submit, options.submitLogText ?? "点搜索按钮提交，进搜索结果页");
     } else {
-      await pressKey(ctx, "return", "没找到提交按钮，改用回车提交");
+      await pressKey(ctx, "return", "未找到提交按钮，改用回车提交");
     }
     snap = await settle(ctx, 1800);
     if (snap.has(SEARCH_FLOWER_EMPTY_TOAST)) {
       ctx.log.decide("搜索内容为空，重试一次", "按回车重新提交");
-      await pressKey(ctx, "return", "空提交兜底重试");
+      await pressKey(ctx, "return", "空提交回退重试");
       snap = await settle(ctx, 1500);
     }
   }

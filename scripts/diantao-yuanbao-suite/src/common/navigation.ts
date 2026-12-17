@@ -9,17 +9,18 @@ import {
   NAV_STABLE_INTERVAL_MS,
   NAV_UP_LIMIT,
 } from "./config.js";
-import { BOTTOM_TAB_Y_RATIO } from "../features/sign-in/words.js";
+import { BOTTOM_TAB_Y_RATIO, HOME_CENTER_ENTRY_LABELS, HOME_RECOMMEND_TAB } from "../features/sign-in/words.js";
+import { findHomeTopTab } from "../features/drama/nav.js";
 import { findBottomTab, findTitleEntry, isNearPoint } from "./matcher.js";
 import { goBack, pageFingerprint, readFrame, settle, swipeRatio, swipeUp, tapNode, tryConfirmLeaveDialog, tryTapHeaderBackButton } from "./screen.js";
 import { applyGuards } from "./guard.js";
 import type { BaseParams, NavStop, PageSnapshot, TaskHome } from "./types.js";
-import { inGoldCenter, isDiantaoHome } from "./page-detect.js";
+import { inGoldCenter, isDiantaoHome, isDramaFeedPage } from "./page-detect.js";
 
 /**
  * 任务收尾返回时的"到位"判据：落在宿主页或导航路径上任意一站都算到位。
  *
- * 真机顽疾：任务（如看直播）从面板进入，做完返回一层常先落在打工主页（route 中间站），
+ * 真机常见问题：任务（如看直播）从面板进入，做完返回一层常先落在打工主页（route 中间站），
  * 而 home.isHome 只认最终宿主页（面板），于是继续 goBack 退到元宝中心、首页，
  * 首页信息流还在刷新，越退越远。其实退到任一 route 站就已回到可归位状态，
  * 交给 ensureHome 从那一站沿 route 推进到面板即可，不该继续退。
@@ -105,16 +106,16 @@ async function advanceRoute<T extends BaseParams>(
       continue;
     }
 
-    // 这一站没读到入口：长列表站点允许上下滑动找一次。
+    // 当前节点未识别到入口：长列表站点允许上下滑动查找一次。
     if (allowSweep && stop.sweep) {
-      ctx.log.decide(`在「${stop.label}」翻找入口`, `本帧没读到，上下滑动找「${stop.entryLabels.join("/")}」`);
+      ctx.log.decide(`在「${stop.label}」翻找入口`, `本帧未识别到，上下滑动查找「${stop.entryLabels.join("/")}」`);
       const swiped = await sweepStopForEntry(ctx, current, clicked, stop, home, index);
       if (swiped.found) {
         current = swiped.snap;
         continue;
       }
       current = swiped.snap;
-      ctx.log.decide(`「${stop.label}」翻完没找到入口`, "这一站扫到头都没有，换一条路");
+      ctx.log.decide(`「${stop.label}」翻完未找到入口`, "当前节点未找到入口，切换其他路径");
     }
     return { done: home.isHome(current), snap: current };
   }
@@ -193,16 +194,36 @@ async function tryDirectTarget<T extends BaseParams>(
   if (home.rootTab === "点淘") return { done: false, snap: current };
 
   // 不在路径上、也不在元宝中心时，才找页面上的「元宝中心」入口回到路径起点。
-  // 已经在元宝中心却没找到目标入口：那是滚动位置问题，交给 sweep 处理，
+  // 已经在元宝中心却未找到目标入口：那是滚动位置问题，交给 sweep 处理，
   // 绝不能点页头——真机「元宝中心规则」页头也会被包含匹配命中，点进去是规则页。
-  const centerEntry = inGoldCenter(current)
-    ? null
-    : current.nodes.find((n) => {
-        const isCenter =
-          n.text === "元宝中心" || n.text === "元宝中心O" ||
-          n.text === "我的元宝" || n.text === "玩赚元宝鸭" || n.text === "玩嫌元宝鸭";
-        return isCenter && !isNearPoint(n.center, clicked, NAV_CLICK_TOLERANCE);
-      }) ?? null;
+  const findCenterEntry = (snap: PageSnapshot): ScreenNode | null =>
+    snap.nodes.find((n) => {
+      const text = n.text.replace(/\s/g, "");
+      const isCenter =
+        // 首页/商城/购物车页右侧悬浮的「元宝中心」圆钮（OCR score≈1，y≈23%）。
+        // iPad 模式下底部「我的」tab 被收起、要横向滑底部栏才显示，所以不靠底部 tab，
+        // 直接用这个悬浮入口更可靠；它在信息流、商城、购物车页都有。
+        text === "元宝中心" || text === "元宝中心O" ||
+        text === "我的元宝" || text === "玩赚元宝鸭" || text === "玩嫌元宝鸭" ||
+        // 首页顶部「赚元宝兑权益」卡里的「赚更多元宝」橙色按钮，也是进元宝中心的入口。
+        HOME_CENTER_ENTRY_LABELS.some((label) => text === label);
+      return isCenter && !isNearPoint(n.center, clicked, NAV_CLICK_TOLERANCE);
+    }) ?? null;
+
+  let centerEntry = inGoldCenter(current) ? null : findCenterEntry(current);
+
+  // 真机 2026-12-17：归位常从短剧/视频等子频道开始，那里没有元宝中心 banner。
+  // 先点顶部「推荐」切回首页信息流再找一次，避免只因停在子频道就归位失败。
+  if (!centerEntry && allowSweep && isDiantaoHome(current)) {
+    const recommendTab = findHomeTopTab(current, HOME_RECOMMEND_TAB);
+    if (recommendTab) {
+      ctx.log.decide("归位前先切回推荐信息流", `当前在点淘子频道，元宝中心入口在「${HOME_RECOMMEND_TAB}」信息流里`);
+      await tapNode(ctx, recommendTab, `切到「${HOME_RECOMMEND_TAB}」信息流找元宝中心入口`);
+      current = await settle(ctx, 1500);
+      centerEntry = findCenterEntry(current);
+    }
+  }
+
   if (centerEntry) {
     clicked.push(centerEntry.center);
     await tapNode(ctx, centerEntry, "点击页面上的「元宝中心」入口");
@@ -231,7 +252,7 @@ export async function ensureHome<T extends BaseParams>(
     if (ctx.signal.aborted) return null;
 
     const guard = await applyGuards(ctx, snap);
-    if (guard === "captcha") return null;
+    if (guard === "stop") return null;
     if (guard === "handled") snap = await readFrame(ctx);
 
     // ① 直接沿路径推进
@@ -244,16 +265,19 @@ export async function ensureHome<T extends BaseParams>(
     snap = r.snap;
 
     // ② 先返回一层再找（根页面不按返回，会退出 App）
+    // 真机 2026-12-17：短剧全屏播放页顶部也有频道栏，isDiantaoHome 会误判成首页 root，
+    // 于是不返回、原地反复找悬浮入口而卡死。短剧播放/内容流页要排除，允许按返回退出。
     const isRootPage =
-      Boolean(findBottomTab(snap, "点淘", BOTTOM_TAB_Y_RATIO)) || isDiantaoHome(snap);
+      !isDramaFeedPage(snap) &&
+      (Boolean(findBottomTab(snap, "点淘", BOTTOM_TAB_Y_RATIO)) || isDiantaoHome(snap));
     if (isTargetApp(snap.packageName) && !isRootPage) {
       const before = pageFingerprint(snap);
-      await goBack(ctx, "当前页没找到入口，返回上一页再找");
+      await goBack(ctx, "当前页未找到入口，返回上一页再找");
       let backSnap = await settle(ctx, 1400);
       if (await tryConfirmLeaveDialog(ctx, backSnap, "归位返回上一页")) {
         backSnap = await settle(ctx, 1000);
       } else if (pageFingerprint(backSnap) === before) {
-        // iOS 部分 H5 活动页禁用侧滑返回时，兜底点击顶部左上角返回区
+        // iOS 部分 H5 活动页禁用侧滑返回时，回退点击顶部左上角返回区
         await tryTapHeaderBackButton(ctx, backSnap, "归位返回上一页");
         backSnap = await settle(ctx, 1400);
         if (await tryConfirmLeaveDialog(ctx, backSnap, "归位返回上一页")) {
@@ -286,10 +310,13 @@ export async function ensureHome<T extends BaseParams>(
     if (rootTabNode) {
       await tapNode(ctx, rootTabNode, `底部「${targetRootTab}」tab`);
       snap = await settle(ctx, 2000);
-    } else if (targetRootTab === "点淘" && isDiantaoHome(snap)) {
-      ctx.log.debug("已在点淘首页，直接找短剧入口", {});
+    } else if (isDiantaoHome(snap)) {
+      // iPad 模式下底部 tab 栏被收起，「我的」要横向滑动底部栏才显示，
+      // 所以这里 findBottomTab("我的") 常读不到；但只要顶部频道栏判定已在点淘首页，
+      // 就不必空等底部 tab——交给 tryDirectTarget 点右侧悬浮「元宝中心」圆钮即可。
+      ctx.log.debug("已在点淘首页，直接找悬浮元宝中心入口", {});
     } else {
-      ctx.log.decide("首页还没加载好", `再等一下，找底部的「${targetRootTab}」入口`);
+      ctx.log.decide("首页尚未加载完成", `继续等待，查找底部的「${targetRootTab}」入口`);
       snap = await settle(ctx, 1500);
     }
 

@@ -1,9 +1,9 @@
 /**
- * 真机 OCR 样本集：每轮修 bug 时积累的真实标题（来自日志证据帧 / 用户截图）。
+ * 真机 OCR 样本集：历次调试中积累的真实标题（来自日志证据帧 / 真机截图）。
  *
  * 用途：
  *  1. classifyTask 回归——改词表/分类器后必须全部符合预期，防止改一个漏一个。
- *  2. 结构化兜底验证——同一任务的多种形近变体都归到同一 kind。
+ *  2. 结构化回退验证——同一任务的多种形近变体都归到同一 kind。
  *
  * 格式：{ title, kind, why }
  *   title  —— 真机 OCR 原文（含形近误识，不要"美化"成正确文案）
@@ -40,6 +40,11 @@ export const CLASSIFY_CASES = [
   { title: "搜素宝贝井收集2朵花", kind: "search-flower", why: "1.9.7 run: 索→素 并→井" },
   { title: "搜素宝贝并收集2朵花", kind: "search-flower", why: "索→素" },
   { title: "搜索宝贝井收集2朵花", kind: "search-flower", why: "并→井" },
+  // 2026-12-17 魅族真机：商品流顶部框新文案（旧为「搜索宝贝后浏览45秒」），
+  // 必须归 search-flower，不能被泛化词「搜索」归成 manual 跳过。
+  { title: "搜索并收集2朵花+100元宝", kind: "search-flower", why: "魅族顶部框新文案" },
+  { title: "搜索并收集2朵花", kind: "search-flower", why: "顶部框无奖励后缀" },
+  { title: "搜素并收集2朵花", kind: "search-flower", why: "索→素" },
 
   // ===== 浏览并收集花朵（flower）=====
   { title: "浏览并收集3朵花", kind: "flower", why: "标准" },
@@ -50,7 +55,7 @@ export const CLASSIFY_CASES = [
   { title: "滑动浏览30秒+50(3/6)", kind: "browse", why: "标准" },
   { title: "滑动浏览30秒e+50(3/6)", kind: "browse", why: "1.11.0 run: 奖励图标→e" },
   { title: "滑动浏览30秒●+50(3/6)", kind: "browse", why: "1.11.0 run: 奖励图标→●" },
-  { title: "搜索宝贝后浏览45秒+100元宝", kind: "search-browse", why: "探针 9132: 先搜索再浏览，非直接空滑的 browse" },
+  { title: "搜索宝贝后浏览45秒+100元宝", kind: "search-browse", why: "探针 9132: 先搜索再浏览，非直接无效滑动的 browse" },
   { title: "接素宝贝后浏览45秒+100元宝", kind: "search-browse", why: "探针 9132 原文: 搜索→接素" },
   { title: "搜素宝贝后浏览45秒", kind: "search-browse", why: "搜索→搜素变体" },
   { title: "浏览精选推荐60秒", kind: "browse", why: "看短剧赚元宝真机样本" },
@@ -82,19 +87,22 @@ export const CLASSIFY_CASES = [
   { title: "元宝商城下单(0/1)+388", kind: "manual", why: "需下单" },
   { title: "元宝商坡下单(0/1)+388", kind: "manual", why: "1.9.5 run: 城→坡" },
   { title: "搜索并带走喜欢的宝贝(0/1)", kind: "manual", why: "需搜索后答题" },
+  { title: "看福利视频30秒", kind: "manual", why: "福利视频需手动操作" },
+  { title: "看福利小视频30秒", kind: "manual", why: "福利小视频需手动操作" },
+  { title: "去微信浏览20秒", kind: "manual", why: "跳转微信" },
 
   // ===== 边界：空/纯符号不应被误判为可执行任务 =====
   { title: "", kind: "manual", why: "空标题" },
   { title: "•·+100元宝", kind: "manual", why: "纯符号开头" },
 
-  // ===== 结构化兜底：别名未登记的「新」形近变体仍要归类 =====
-  // 这些写法刻意不在上面的别名表里，验证字簇兜底能覆盖未来没补过的 OCR 变体。
-  { title: "看重笛60秒(4/15)", kind: "live", why: "兜底-播→笛(新变体)" },
-  { title: "看直播60秒(7/15)", kind: "live", why: "兜底-直播形态重组" },
-  { title: "看视颜60秒(2/10)", kind: "video", why: "兜底-频→颜" },
-  { title: "看初频60秒(5/10)", kind: "video", why: "兜底-视频→初频" },
+  // ===== 结构化回退：别名未登记的「新」形近变体仍要归类 =====
+  // 这些写法刻意不在上面的别名表里，验证字簇回退能覆盖未来没补过的 OCR 变体。
+  { title: "看重笛60秒(4/15)", kind: "live", why: "回退-播→笛(新变体)" },
+  { title: "看直播60秒(7/15)", kind: "live", why: "回退-直播形态重组" },
+  { title: "看视颜60秒(2/10)", kind: "video", why: "回退-频→颜" },
+  { title: "看初频60秒(5/10)", kind: "video", why: "回退-视频→初频" },
 
-  // ===== 兜底防误伤：无「看+秒」计时结构，或字簇证据不足，必须保持 manual =====
+  // ===== 回退防误伤：无「看+秒」计时结构，或字簇证据不足，必须保持 manual =====
   { title: "30秒领100元宝", kind: "manual", why: "防误伤-有秒无看" },
   { title: "看见福利60秒", kind: "manual", why: "防误伤-有看有秒但无字簇证据" },
   { title: "看播视颜60秒", kind: "manual", why: "防误伤-live+video双簇命中,证据冲突放弃" },

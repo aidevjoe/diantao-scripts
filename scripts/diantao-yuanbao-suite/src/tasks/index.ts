@@ -9,7 +9,7 @@ import { runSearchFlower } from "./search-flower.js";
 import { runSearchBrowseCard } from "./search-browse-card.js";
 import { runMallEnergy } from "./mall-energy.js";
 
-/** 本期实现的执行器。其他类型统一 skipped，绝不误点。 */
+/** 当前实现的执行器。其他类型统一 skipped，绝不误点。 */
 export const RUNNERS: Partial<Record<TaskKind, TaskRunner>> = {
   video: runVideo,
   live: runLive,
@@ -18,7 +18,7 @@ export const RUNNERS: Partial<Record<TaskKind, TaskRunner>> = {
   flower: runFlower,
   // 「搜索宝贝后收集花朵」先输入商品词进结果页，再走集花浮层收集。
   "search-flower": runSearchFlower,
-  // 「搜索宝贝后浏览45秒」任务卡：先输入商品词进结果页，再浏览到发奖（区别于直接空滑的 browse）。
+  // 「搜索宝贝后浏览45秒」任务卡：先输入商品词进结果页，再浏览到发奖（区别于直接无效滑动的 browse）。
   "search-browse": runSearchBrowseCard,
   // 打工页右上角商城体力卡：进商城滑浮标，只滑不点。
   "mall-energy": runMallEnergy,

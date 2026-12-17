@@ -11,7 +11,7 @@ import {
 } from "../features/sign-in/words.js";
 
 /**
- * 整页读屏：统一纯 OCR。活动页是图片+动画，控件树常读不到且 dumpHierarchy 慢（偶发卡满 10s
+ * 整页读屏：统一纯 OCR。活动页是图片+动画，控件树常未读取到且 dumpHierarchy 慢（偶发卡满 10s
  * 会让整条 run 超时失败）；OCR 更快、节点更完整，标题与按钮都是整段文本而非拆字。
  */
 export async function readFrame<T extends BaseParams>(
@@ -54,7 +54,7 @@ export interface PollOptions {
   intervalMs?: number;
   initialDelayMs?: number;
   minChecks?: number;
-  /** 帧数上限；防止按墙上时间收尾时测试替身空转。 */
+  /** 帧数上限；防止按墙上时间收尾时测试替身重复循环。 */
   maxFrames?: number;
 }
 
@@ -241,7 +241,7 @@ export async function tapPoint<T extends BaseParams>(
 
 /**
  * 按比例坐标点击；dryRun 下只记日志不产生动作。
- * 用于 OCR 低置信度（<0.4 被平台过滤）、读不到节点但位置稳定的控件。
+ * 用于 OCR 低置信度（<0.4 被平台过滤）、未读取到节点但位置稳定的控件。
  */
 export async function tapRatio<T extends BaseParams>(
   ctx: ScriptContext<T>,
@@ -519,21 +519,21 @@ export interface BackUntilResult {
 }
 
 /**
- * 逐层返回，直到命中 isTarget 或"返回不再推进页面"就停手。
+ * 逐层返回，直到命中 isTarget 或"返回不再推进页面"就停止。
  *
- * 真机顽疾（打工面板连退 12 层）：任务执行器拿 goBack 当归位手段，但面板在
+ * 真机常见问题（打工面板连退 12 层）：任务执行器拿 goBack 当归位手段，但面板在
  * 导航路径深处（元宝中心→打工主页→面板），goBack 只会越退越远；退到首页 tab 后
  * goBack 已退不动（指纹连续不变），却还在按次数硬退，一路刷屏到超时。
  *
  * 本原语统一给所有"返回循环"加三道保险：
  * 1. 每次返回后用 pollUntil 等动画落定，命中目标立即停；
  * 2. 若返回触发挽留确认弹窗（残忍离开/确认离开），确认离开；若系统侧滑未推进页面
- *    （常见于 iOS 禁用边缘侧滑的 H5 活动页，如走路赚元宝），兜底点击顶部左上角返回区；
- * 3. 页面指纹连续 stallLimit 次不变 → 判定"已到根页面/返回失效"，停手，
+ *    （常见于 iOS 禁用边缘侧滑的 H5 活动页，如走路赚元宝），回退点击顶部左上角返回区；
+ * 3. 页面指纹连续 stallLimit 次不变 → 判定"已到根页面/返回失效"，停止，
  *    把归位交给主循环的 ensureHome（它沿 route 重新推进，必要时冷启动恢复）。
  *
  * 注意：isTarget 应是"这一层返回能到达的近态"（宿主页 / 集花页），
- * 不是导航路径深处的最终页；退不达标就如实停手，绝不在根页面空转。
+ * 不是导航路径深处的最终页；退不达标就如实停止，绝不在根页面重复循环。
  */
 export async function backUntil<T extends BaseParams>(
   ctx: ScriptContext<T>,
@@ -588,7 +588,7 @@ export async function backUntil<T extends BaseParams>(
     }
 
     let fp = pageFingerprint(probe.snap);
-    // iOS 禁用边缘侧滑的 H5 页（如走路赚元宝）：侧滑未改变页面时，同一画面兜底点一次页头左上角返回区
+    // iOS 禁用边缘侧滑的 H5 页（如走路赚元宝）：侧滑未改变页面时，同一画面回退点一次页头左上角返回区
     if (fp === lastFp && headerFallbackUsedForFp !== fp) {
       headerFallbackUsedForFp = fp;
       await tryTapHeaderBackButton(ctx, probe.snap, reason);
@@ -631,7 +631,7 @@ export async function returnToHome<T extends BaseParams>(
 
 /**
  * 点击入口后等待页面离开原页。
- * 活动页是图片 + 动画，淡入要 2~4 秒；点完立刻判页会把"还没跳走"当成"没进去"。
+ * 活动页是图片 + 动画，淡入要 2~4 秒；点击后立即判页会把"尚未跳转"误判成"未进入"。
  */
 export async function waitUntilLeftPage<T extends BaseParams>(
   ctx: ScriptContext<T>,

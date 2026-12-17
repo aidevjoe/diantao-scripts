@@ -17,6 +17,18 @@ import {
 const PANEL_ROW_Y_TOLERANCE = 70;
 const DONE_BUTTON_RE = /已完成|已领取|已领/;
 
+/**
+ * 进度角标到顶（如「浏览元宝商城30秒(1/1)」「看视频60秒(10/10)」）即为已完成。
+ *
+ * 真机证据：魅族走路面板里 1/1 的卡按钮是灰色「已完成」，但 OCR 常把这个按钮漏读，
+ * 于是回退捞取分支把它当成可执行任务重新做，配合 key 里的 Y 坐标随面板刷新变化，
+ * 同一个任务被反复执行十几次，表现为「任务已完成却一直反复进出页面」。
+ * 因此只要标题进度已到顶，一律不生成可执行任务——与按钮是否被 OCR 读到无关。
+ */
+function isProgressDone(progress: [number, number] | null): boolean {
+  return Boolean(progress && progress[1] > 0 && progress[0] >= progress[1]);
+}
+
 export interface VerticalPanelOptions {
   /** 任务 key 前缀（如 "panel" / "walk-panel" / "shake-panel" / "drama"） */
   keyPrefix: string;
@@ -86,7 +98,7 @@ function findRowTitle(
 /**
  * 通用竖排任务面板解析器（打工「得体力」/ 走路「赚步数」/ 摇一摇「赚次数」/ 短剧「赚元宝」共用）：
  * 1. 按右侧「去完成 / 去浏览」按钮同行向左匹配标题；
- * 2. 按钮 OCR 漏读时兜底捞取已知可执行任务，并严格排除同行的「已完成 / 已领取」行。
+ * 2. 按钮 OCR 漏读时回退捞取已知可执行任务，并严格排除同行的「已完成 / 已领取」行。
  */
 export function parseVerticalPanelTasks(
   snap: PageSnapshot,
@@ -115,6 +127,8 @@ export function parseVerticalPanelTasks(
     seen.add(key);
     const classified = classifyTask(stable);
     const progress = titleProgress(title);
+    // 进度已到顶（1/1、10/10…）的任务已完成，不再生成可执行任务，避免反复重做。
+    if (isProgressDone(progress)) continue;
     tasks.push({
       key,
       title,
@@ -149,6 +163,8 @@ export function parseVerticalPanelTasks(
     if (seen.has(key)) continue;
     seen.add(key);
     const progress = titleProgress(text);
+    // 回退捞取分支最关键：即使「已完成」按钮被 OCR 漏读，进度到顶的卡也不能复活成任务。
+    if (isProgressDone(progress)) continue;
     tasks.push({
       key,
       title: text,

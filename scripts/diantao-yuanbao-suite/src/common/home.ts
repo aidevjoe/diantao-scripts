@@ -62,9 +62,12 @@ export const SIGN_IN_HOME: TaskHome = {
   parseTasks,
   nudgeOnEntry: true,
   carousel: true,
-  // 任务卡是进页后异步加载的真机曾出现 frame 3 还在「正在加载中」、单帧 0 张卡就被判空收手
+  // 任务卡是进页后异步加载的真机曾出现 frame 3 还在「正在加载中」、单帧 0 张卡就被判空停止
   // （run script-1796491555939）。与其他宿主页一样多读几帧确认，加载完成再定空。
   emptyProbeFrames: 8,
+  // 随机任务池做完会轮换出同名新卡（如「浏览并收集3朵花」做完又变「去完成」），
+  // 靠「去完成/已完成」按钮判完成态即可；按标题去重会误杀轮换新卡，报「没有可做的任务了」。
+  dedupeByTitle: false,
 };
 
 /** 睡觉赚元宝：页面标题的「赚」字端侧 OCR 误识花样多，页面专属标记优先。 */
@@ -84,11 +87,14 @@ export const SLEEP_HOME: TaskHome = {
   parseTasks: parseSleepTasks,
   nudgeOnEntry: false,
   carousel: false,
-  // 气泡标题 OCR 极不稳定（真机 5 帧里只读到 1 帧），空列表必须多帧复核再收手。
+  // 气泡标题 OCR 极不稳定（真机 5 帧里只读到 1 帧），空列表必须多帧复核再停止。
   emptyProbeFrames: 8,
+  // 任务做完气泡即消失、进度角标是裸「0/1」读不出：不能按标题去重，
+  // 否则做完刷新的同名直播卡会被误判已做过，卡还在却报「没有可做的任务了」。
+  dedupeByTitle: false,
 };
 
-/** 打工主页判定：排除已展开的「得体力」面板，认专属标记或标题兜底。 */
+/** 打工主页判定：排除已展开的「得体力」面板，认专属标记或标题回退。 */
 export function isWorkMainPage(snap: PageSnapshot): boolean {
   if (!isTargetApp(snap.packageName) || isWorkPanelPage(snap)) return false;
   if (WORK_PAGE_ONLY_LABELS.some((label) => snap.has(label))) return true;
@@ -193,7 +199,15 @@ export const DRAMA_HOME: TaskHome = {
   parseTasks: parseDramaTasks,
   nudgeOnEntry: false,
   carousel: false,
+  // 真机 2026-12-17 平板：短剧面板竖排任务卡，一屏只露出前两张，
+  // 下面还有「看精彩内容30秒」等卡；不开竖滑会直接判空、executed 0。
+  verticalScroll: true,
   emptyProbeFrames: 6,
+  // 本页任务做完卡片即从面板消失（或被随机池换新卡），与睡觉气泡同类：
+  // 完成态靠「卡片消失/按钮文案/领奖浮泡」判定，已完成卡本就不会被解析成任务。
+  // 整页禁用标题去重，避免做完轮换出的同名新卡（浏览精选推荐60秒、看直播等）被误杀成没任务。
+  // 带进度角标的任务靠 isProgressDone 判完成，不受此开关影响。
+  dedupeByTitle: false,
 };
 
 /** 走路赚元宝主页判定：排除已展开的「做任务赚步数」面板，认主页专属标记或标题+出发。 */

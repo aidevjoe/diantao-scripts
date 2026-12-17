@@ -5,7 +5,7 @@ import { pollUntil, readFrame, tapNode, waitUntilLeftPage } from "../common/scre
 import { applyGuards } from "../common/guard.js";
 import { performSearchSubmit } from "../common/search-entry.js";
 import {
-  FLOWER_DONE_WORDS,
+  hasFlowerReward,
   FLOWER_PAGE_WORDS,
   SEARCH_FLOWER_KEYBOARD_WORDS,
   SEARCH_FLOWER_LANDING_WORDS,
@@ -20,13 +20,13 @@ function onLanding(snap: PageSnapshot): boolean {
 
 /**
  * 必须是真正的集花收集页，不能只看「集花领」——聚焦后的搜索页标题「集花领68元宝奖励」也含这三个字，
- * 若在这里就把帧交给 runFlower，它会在搜索页上找「点我收集」并瞎滑。
+ * 若在这里就把帧交给 runFlower，它会在搜索页上查找「点我收集」并产生无效滑动。
  */
 function onFlowerCollection(snap: PageSnapshot): boolean {
   return (
     FLOWER_PAGE_WORDS.some((w) => w !== "集花领" && snap.has(w)) ||
     snap.has("点我收集") ||
-    FLOWER_DONE_WORDS.some((w) => snap.has(w))
+    hasFlowerReward(snap)
   );
 }
 
@@ -51,9 +51,9 @@ export const runSearchFlower: TaskRunner = async (ctx, task, before, home) => {
       });
 
   const guard0 = await applyGuards(ctx, snap);
-  if (guard0 === "captcha") return { ...resultBase, reason: "验证码停手" };
+  if (guard0 === "stop") return { ...resultBase, reason: "命中风控限制，已停止" };
   if (guard0 === "handled") snap = await readFrame(ctx);
-  if (FLOWER_DONE_WORDS.some((w) => snap.has(w))) {
+  if (hasFlowerReward(snap)) {
     return { ...resultBase, ok: true, rewardSeen: true, evidence: "进搜索页前已发奖" };
   }
 

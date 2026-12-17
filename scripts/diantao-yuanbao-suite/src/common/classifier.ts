@@ -30,12 +30,16 @@ const TASK_ALIAS_GROUPS: readonly AliasGroup[] = [
   {
     kind: "search-flower",
     seconds: 120,
-    aliases: ["搜索宝贝并收集", "搜素宝贝并收集", "搜素宝贝井收集", "搜索宝贝井收集"],
+    // 「搜索并收集N朵花」是 2026-12-17 魅族真机商品流顶部框的新文案（旧为「搜索宝贝后浏览45秒」）。
+    // 必须排在泛化词「搜索」(manual) 之前，否则会被归成「需要搜索商品后答题，跳过」。
+    aliases: ["搜索宝贝并收集", "搜素宝贝并收集", "搜素宝贝井收集", "搜索宝贝井收集", "搜索并收集", "搜素并收集", "搜索井收集"],
   },
   { kind: "browse-detail", seconds: 90, aliases: ["优惠宝贝"] },
   { kind: "search-browse", seconds: 45, aliases: ["搜索宝贝后浏览", "搜素宝贝后浏览", "接素宝贝后浏览"] },
   { kind: "live", seconds: 180, aliases: ["看黄金8点档直播"] },
   { kind: "manual", seconds: 0, reason: "需要搜索商品后答题，跳过", aliases: ["搜索"] },
+  { kind: "manual", seconds: 0, reason: "福利视频需手动操作，跳过", aliases: ["看福利视频", "看福利小视频"] },
+  { kind: "manual", seconds: 0, reason: "跳转微信浏览，跳过", aliases: ["去微信浏览"] },
   {
     kind: "video",
     seconds: 90,
@@ -48,7 +52,10 @@ const TASK_ALIAS_GROUPS: readonly AliasGroup[] = [
   },
   { kind: "live", seconds: 60, aliases: ["直播间", "逛直播", "直播"] },
   { kind: "manual", seconds: 0, reason: "需要答题，跳过", aliases: ["猜价格"] },
-  { kind: "manual", seconds: 0, reason: "跳转第三方App，跳过", aliases: ["头条极速版", "头条极遠", "饿了么果园", "蚂蚁庄园"] },
+  // 短剧面板随机任务「看精彩内容30秒」点进去是「看10秒可直接拿奖励 / 点击跳转拿奖励」的
+  // 快手极速版广告页（真机 2026-12-17 平板）：没有「秒后发放奖励」倒计时，video 执行器会
+  // 无限上滑找倒计时空转；原地等 12 秒也不发奖，必须跳第三方 App。按既有策略跳过。
+  { kind: "manual", seconds: 0, reason: "跳转第三方App，跳过", aliases: ["看精彩内容", "头条极速版", "头条极遠", "饿了么果园", "蚂蚁庄园"] },
   { kind: "manual", seconds: 0, reason: "需要下单，跳过", aliases: ["元宝商城下单", "元宝商坡下单"] },
   { kind: "flower", seconds: 120, aliases: ["浏览并收集", "浏览井收集", "浏政并收集", "收集"] },
   { kind: "browse", seconds: 30, aliases: ["逛店", "滑动浏览", "浏览"] },

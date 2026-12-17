@@ -89,7 +89,7 @@ const { parseRightsTasks } = await import(`data:text/javascript;base64,${rightsC
 let rightsPassed = 0;
 const rightsFailures = [];
 for (const c of RIGHTS_CASES) {
-  const snap = { width: 1080, height: 2348, nodes: c.nodes };
+  const snap = { width: c.width ?? 1080, height: c.height ?? 2348, nodes: c.nodes };
   const got = parseRightsTasks(snap).map((t) => ({ kind: t.kind, title: t.title }));
   const ok =
     got.length === c.expect.length &&

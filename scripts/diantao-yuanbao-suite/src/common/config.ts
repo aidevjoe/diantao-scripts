@@ -60,7 +60,7 @@ export const BROWSE_PER_ROUND_MS = 45_000;
 /**
  * 浏览任务专用墙上时间上限。通用 TASK_WALL_LIMIT_MS=180s 对 6 轮浏览不够：
  * 真机每轮 30~40s，6 轮要约 200s。打工页标题角标常被 OCR 读成「0品/6)」，
- * PROGRESS_RE 匹配不到 → 初始预算退化成 100s 下限 → 做到 4/6 就撞预算提前收手。
+ * PROGRESS_RE 匹配不到 → 初始预算退化成 100s 下限 → 做到 4/6 就达到时间预算并提前停止。
  * 循环里读到真实角标会动态放大预算，这里给足放大空间。
  */
 export const BROWSE_WALL_LIMIT_MS = 320_000;
@@ -69,17 +69,25 @@ export const BROWSE_WALL_LIMIT_MS = 320_000;
  * 6 轮下来帧数远超通用循环上限；这里单独放宽，让时间预算成为真正的停止条件。
  */
 export const BROWSE_MAX_FRAMES = 600;
-/** 进入浏览任务后浮泡渲染宽限帧数：连续这么多帧都读不到浮泡说明已不在浏览流，不空滑。 */
+/** 进入浏览任务后浮泡渲染宽限帧数：连续这么多帧都未读取到浮泡说明已不在浏览流，不进行无效滑动。 */
 export const BROWSE_START_GRACE_FRAMES = 3;
 /**
  * 倒计时型浏览浮泡（无 x/6 角标）的"时间到"阈值：最后读到的剩余秒数 ≤ 此值，
- * 且浮泡随后读不到，即判本轮完成。留 1 秒偏移容差（读屏有 2~3 秒延迟）。
+ * 且浮泡随后未读取到，即判本轮完成。留 1 秒偏移容差（读屏有 2~3 秒延迟）。
  */
 export const BROWSE_COUNTDOWN_END_SEC = 1;
+/**
+ * 倒计时 OCR 漏读判定：上一读数是两位数（>=10）却骤降到个位低位（<=5），
+ * 说明十位被吞（真机 43→3、29→2）。这类读数不可信，不能写进 lastCountdown 当"到点"。
+ * 注意不能用"降幅大"判定：真机 OCR 会连续几帧漏读浮泡，下一帧直接跳到真实值
+ * （40→28→24 都是两位数、跨度大但完全正常）。判据必须看"是否掉进个位数"。
+ */
+export const BROWSE_MISREAD_HIGH_MIN = 10;
+export const BROWSE_MISREAD_LOW_MAX = 5;
 
 /** 打工页右上角元宝商城体力卡：每天 3 次机会，做到卡片 +N 浮字消失。 */
 export const MALL_ENERGY_MAX_ROUNDS = 3;
-/** 商城里「滑动浏览N秒」浮标：真机一次滑减 1~2 秒，10 秒约 9 次；24 次/40 秒上限兜底。 */
+/** 商城里「滑动浏览N秒」浮标：真机一次滑减 1~2 秒，10 秒约 9 次；24 次/40 秒上限回退。 */
 export const MALL_ENERGY_MAX_SWIPES = 24;
 export const MALL_ENERGY_WALL_MS = 40_000;
 export const MALL_ENERGY_SWIPE_MIN_MS = 450;

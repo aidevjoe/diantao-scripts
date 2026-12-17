@@ -13,7 +13,8 @@ export function parseDramaTasks(snap: PageSnapshot): TaskSpec[] {
     defaultTopRatio: 0.48,
     bottomRatio: 0.96,
     titleMaxChars: 26,
-    titleMaxDx: 800,
+    // 平板 1600 宽下标题到右侧「去完成」按钮约 845~906px，800 会让按按钮配对全落空。
+    titleMaxDx: 1100,
     isNoise: (text) => /^[+＋\d]/.test(text) || DRAMA_NOISE_RE.test(text),
   });
 }

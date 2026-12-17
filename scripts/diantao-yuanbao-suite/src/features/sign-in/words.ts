@@ -16,7 +16,7 @@ export const WORK_ENTRY_LABELS = ["打工赚元宝", "打工賺元宝", "打工�
 export const WORK_PANEL_ENTRY_LABELS = ["得体力", "得休力", "贏休力"] as const;
 /** 打工任务面板独特标记（主页也有「得体力」按钮，不能拿它判面板）。 */
 export const WORK_PANEL_LABELS = ["做任务赚体力", "做任务 赚体力", "做任务赚体力奖励"] as const;
-/** 右上角元宝商城体力卡：按位置识别，标题是轮换商品名，词表只用于兜底。 */
+/** 右上角元宝商城体力卡：按位置识别，标题是轮换商品名，词表只用于回退。 */
 export const WORK_MALL_CARD_HINT = "元宝商城" as const;
 /** 商城里贴在商品流上的「滑动浏览N秒」浮标；只滑不点，点了跳详情做废任务。 */
 export const WORK_MALL_BROWSE_LABELS = ["滑动浏览", "动浏览", "浏览"] as const;
@@ -137,6 +137,22 @@ export const SLEEP_BUBBLE_REWARD_LABEL = "元宝";
 /** 睡觉页气泡标题允许拆成多行（如「浏览并收集」+「3朵花」），拼行后按 y 从上到下取。 */
 export const SLEEP_BUBBLE_TITLE_MAX_CHARS = 16;
 
+/**
+ * 首页顶部「赚元宝兑权益」卡里的「赚更多元宝」橙色按钮文案（真机 2026-12-17）。
+ * 归位进元宝中心的入口有两个，优先用右侧悬浮「元宝中心」圆钮（见 navigation.ts，
+ * 首页/商城/购物车页都有）；本词表是顶部按钮兜底。
+ * iPad 模式下底部 tab 栏被收起、「我的」要横向滑底部栏才显示，故不靠底部 tab 归位。
+ * 仅用于归位找入口，不进 CENTER_PAGE_LABELS（那是判"已站在元宝中心"用的，
+ * 「赚更多元宝」在任务页也会出现，混进去会误判）。
+ */
+export const HOME_CENTER_ENTRY_LABELS = [
+  "赚更多元宝",
+  "赚更多元寳",
+  "赚更多元寶",
+] as const;
+/** 首页顶部频道 tab：归位时若停在短剧/视频等非推荐频道，先切回「推荐」信息流才有元宝中心入口。 */
+export const HOME_RECOMMEND_TAB = "推荐";
+
 /** 元宝中心入口 */
 export const CENTER_PAGE_LABELS = [
   "我的元宝",
@@ -145,7 +161,7 @@ export const CENTER_PAGE_LABELS = [
   "玩嫌元宝鸭",
   "走路赚元宝",
   // 页头「元宝中心」误识成「く无宝中心 O」。只认这个误识形态：标准「元宝中心」
-  // 同时也是「我的」页的入口卡文案，用它判页会在「我的」页误命中、找不到任务入口。
+  // 同时也是「我的」页的入口卡文案，用它判页会在「我的」页误命中、未找到任务入口。
   "无宝中心",
   // 滚动后页头滑出屏幕时，靠元宝中心专属入口卡判页。这些卡是中心页独有、
   // 不会出现在签到/睡觉/打工任务页；「睡觉赚元宝」因和睡觉页标题重名特意不收。
@@ -244,6 +260,21 @@ export const DETAIL_DONE_WORDS = ["已完成", "已发奖", "任务完成", "奖
 /** 集花执行器 */
 export const FLOWER_PAGE_WORDS = ["集花领", "集花收集指引", "点击花朵并收集", "浏览收集页面"];
 export const FLOWER_DONE_WORDS = ["已发奖", "奖励已发放", "奖励已到账", "领取成功"];
+/**
+ * 集花发奖判定：整词命中优先；端侧 OCR 真机（魅族，frame 20，score 0.89）会把
+ * 「已发奖」读成单独的「发奖」（「已」被商品标题吞掉），导致 rewardSeen 漏读、
+ * 收完花后误判偏离集花页反复 goBack。这里仅放宽到独立短节点即可，长商品文案不算。
+ */
+export function hasFlowerReward(snap: {
+  has(label: string): boolean;
+  nodes: Array<{ text?: string }>;
+}): boolean {
+  if (FLOWER_DONE_WORDS.some((w) => snap.has(w))) return true;
+  return snap.nodes.some((n) => {
+    const t = (n.text || "").replace(/\s/g, "");
+    return t.length <= 4 && /发奖/.test(t);
+  });
+}
 export const FLOWER_PICK_LABEL = "点我收集";
 
 /**
@@ -283,6 +314,20 @@ export const SEARCH_BROWSE_BAR_LABELS = [
   "搜素宝贝后浏览",
   "接素宝贝后浏览", // 真机探针 9132 实测：「搜索」被端侧 OCR 读成「接素」
 ] as const;
+
+/**
+ * 商品流顶部搜索框里的集花任务（真机 2026-12-17 魅族：平台把原「搜索宝贝后浏览45秒」
+ * 换成了「搜索并收集2朵花+100元宝」）。点这个框进的落地页仍是「搜索宝贝后收集N朵花」，
+ * 因此执行流程完全复用 runSearchFlower，只是顶部框文案不同。
+ * 端侧 OCR 形近变体逐条列：索→素、并→井。
+ */
+export const SEARCH_COLLECT_BAR_LABELS = [
+  "搜索并收集",
+  "搜素并收集",
+  "接素并收集",
+  "搜索井收集",
+  "搜素井收集",
+] as const;
 // 走路页提交按钮是「领步数」（DETAIL_NAV_WORDS 已收录），集花/睡觉页是「领元宝」或「搜索」。
 export const SEARCH_BROWSE_SUBMIT_LABELS = ["领元宝", "领步数", "搜索"] as const;
 export const SEARCH_BROWSE_MAX_ROUNDS = 12;
@@ -291,11 +336,52 @@ export const SEARCH_BROWSE_MAX_ROUNDS = 12;
 export const PROGRESS_REWARD_WORDS = ["前进步数奖励"] as const;
 export const PROGRESS_REWARD_STAY_LABEL = "继续做任务";
 
+/**
+ * 「限时看视频福利」弹窗：做任务途中盖在活动页上的诱导弹窗（最高888元宝 / 看30秒视频立得 / 立即领奖）。
+ * 右上角 X 是图形按钮，OCR 未读取到文字——只能靠 findImage 模板匹配定位并点击关闭。
+ * 特征是强文案 + 宿主页标题同现：只有确认弹窗确实盖在页面上才处理，避免误伤正常任务卡。
+ * 一旦漏关，点击会全被弹窗拦截，而宿主页标题仍在会让 home.isHome 误判"已回到任务页完成任务"，陷入重复循环。
+ */
+export const BONUS_VIDEO_DIALOG_WORDS = ["限时看视频福利", "看30秒视频立得", "最高888元宝", "立即领奖"] as const;
+/**
+ * 弹窗右上角图形关闭 X 的专用模板：白色圆圈 + 白色 X，背景已抠成透明（RGBA，alpha 0/255）。
+ * 透明 PNG 会被 SDK 自动识别并用 mask 模式——只匹配非透明的 X 形状，背景色不参与，
+ * 即使弹窗底层页面/背景变化也能命中。不能复用 popup-close.png（浅灰细 X，视觉不同会 0 hit）。
+ */
+export const DIALOG_CLOSE_TEMPLATE = "assets/bonus-close.png";
+/** 关闭 X 的搜索区域：右上角（避开页面中部的卡片 X / 商品角标）。真机 X 圆心约 (0.795, 0.20)。 */
+export const BONUS_DIALOG_CLOSE_REGION: readonly [number, number, number, number] = [0.70, 0.08, 0.95, 0.34];
+/** findImage 未命中时的回退点击比例（真机 X 圆心 ≈ 0.795, 0.20）。已先确认弹窗文案在场，故此处点击安全。 */
+export const BONUS_DIALOG_CLOSE_RATIO: readonly [number, number] = [0.795, 0.20];
+
+/**
+ * 签到成功弹窗：签到后盖在签到页上的奖励弹窗（签到成功 / 恭喜获得N元宝 / 可提现 / 做任务赚更多元宝）。
+ * 真机证据（魅族 20，1080×2348）：弹窗盖住页面时页头「签到赢元宝」仍在，
+ * home.isHome 会误判已回到签到页；弹窗又吞掉所有点击与滑动，导致浏览任务卡在 0/6 死循环。
+ * 必须在每帧守卫里优先关掉它。
+ */
+export const SIGNIN_SUCCESS_DIALOG_WORDS = [
+  "签到成功",
+  "恭喜获得",
+  "可提现",
+  "做任务赚更多元宝",
+] as const;
+/** 关闭动作：真机 OCR score 0.9997，点一次即关窗回到签到页。 */
+export const SIGNIN_DIALOG_ACTION_LABELS = [
+  "做任务赚更多元宝",
+  "做任务赚更多",
+  "赚更多元宝",
+] as const;
+
 /** 通用完成提示 / 领奖弹窗 */
 export const REWARD_DONE_WORDS = ["恭喜完成任务", "奖励已发放", "奖励已到账"];
 export const CLAIM_WORDS = ["开心收下", "确认领取", "立即领取", "继续做任务"];
 /** 弹窗安全关闭键：只认明确文案，绝不认裸「×」/通用「关闭」——商品规格「210mm×」和直播间退出键都会误命中。 */
 export const SAFE_CLOSE_LABELS = ["开心收下", "收下奖励", "我知道了"] as const;
 
-/** 风控验证码：出现即停手 */
+/** 风控验证码：出现即停止 */
 export const CAPTCHA_LABELS = ["请拖动下方滑块完成验证", "向右滑动验证", "通过验证以确保正常访问"];
+
+/** 访问频率限制：需与提示重试文案共现，避免把普通“稍后重试”误判成风控页。 */
+export const RISK_LIMIT_LABELS = ["访问太频繁", "操作太频繁", "请求太频繁"] as const;
+export const RISK_RETRY_LABELS = ["请稍后重试", "稍后再试"] as const;

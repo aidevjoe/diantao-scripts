@@ -23,7 +23,7 @@ function isTabSelectedByPrefix(node: ScreenNode, label: string): boolean {
  * 当前是否停在「快速领」tab。
  *
  * 优先级：选中图标前缀 > tab 节点高度（选中项的白底抬起更高）> 页面内容标记。
- * 全部只是保守兜底，读不到就返回 false，由 ensureQuickTab 点一次再确认。
+ * 全部只是保守回退，未读取到就返回 false，由 ensureQuickTab 点一次再确认。
  */
 export function isQuickTabActive(snap: PageSnapshot): boolean {
   const tabs = RIGHTS_TABS.map((label) => ({ label, node: findTopTab(snap, label) }));
@@ -43,7 +43,7 @@ export function isQuickTabActive(snap: PageSnapshot): boolean {
     if (maxOther >= quickHeight + 3) return false;
   }
 
-  // 图标前缀和高度都读不准时，用 tab 下独有的内容兜底。
+  // 图标前缀和高度都读不准时，用 tab 下独有的内容回退。
   if (snap.has("已签到") || snap.has("第1单") || snap.has("第2单") || snap.has("第3单")) return false;
   if (snap.has("查看更多") || snap.has("看直播") || snap.has("看视频") || snap.has("元宝商城下单")) return true;
   return false;

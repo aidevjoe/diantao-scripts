@@ -126,7 +126,7 @@ export function parseSleepTasks(snap: PageSnapshot): TaskSpec[] {
     // 纯 OCR 下奖励节点（元宝/数字）会逐帧抖动到相邻列或漏读：真机常见场景中
     // 「浏览并收集3朵花」标题在 x≈281，奖励「5000/元宝」这帧却落在 x≈141 的邻列，
     // 差 140px 超过列容差，被本函数判成商品文案丢弃。解析帧识别到、重读帧丢卡，
-    // sameTask 跨帧匹配失败，连续 3 次后主循环误收手——页面明明还有任务却结束。
+    // sameTask 跨帧匹配失败，连续 3 次后主循环误停止——页面明明还有任务却结束。
     // 已知任务类型不再强制奖励节点同列正上方；未识别/manual 的短标题仍走原校验。
     const isKnownTask = !classified.reason && classified.kind !== "manual";
     if (!isKnownTask && !hasRewardAbove(snap, bubble)) continue;

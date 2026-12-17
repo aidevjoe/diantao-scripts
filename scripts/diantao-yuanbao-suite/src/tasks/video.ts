@@ -50,7 +50,10 @@ export const runVideo: TaskRunner = async (ctx, task, before, home) => {
     ? await readFrame(ctx)
     : await waitUntilLeftPage(ctx, (s) => home.isHome(s), { checks: PAGE_TRANSITION_CHECKS, intervalMs: PAGE_TRANSITION_INTERVAL_MS });
   const guard = await applyGuards(ctx, snap);
-  if (guard === "captcha") return { ...resultBase, reason: "验证码停手" };
+  if (guard === "stop") return { ...resultBase, reason: "命中风控限制，已停止" };
+  // 守卫刚关掉弹窗时，snap 仍是带弹窗的旧帧；重读一帧再进主循环，
+  // 避免用旧帧的宿主页标题误判「已回到任务页 = 完成」。
+  if (guard === "handled") snap = await readFrame(ctx);
 
   const deadline = Date.now() + Math.min(TASK_WALL_LIMIT_MS, task.seconds * 1000 + 60_000);
   let frames = 0;
@@ -59,8 +62,8 @@ export const runVideo: TaskRunner = async (ctx, task, before, home) => {
   let rewardSeen = false;
   let landedInLive = false;
   /**
-   * 连续读不到倒计时的帧数。短视频任务的下一集倒计时是靠上滑才出现的：
-   * 真机证据「7秒 → 读不到 → 上滑 → 42秒」，读不到时若只空等，就会一直卡到超时。
+   * 连续未读取到倒计时的帧数。短视频任务的下一集倒计时是靠上滑才出现的：
+   * 真机证据「7秒 → 未读取到 → 上滑 → 42秒」，未读取到时若只等待，就会持续到超时。
    * 给 2 帧 OCR 抖动宽限，之后按"这条看完、切下一条"处理，主动上滑触发新倒计时。
    */
   let missingCountdownFrames = 0;
@@ -70,7 +73,7 @@ export const runVideo: TaskRunner = async (ctx, task, before, home) => {
     frames += 1;
 
     const g = await applyGuards(ctx, snap);
-    if (g === "captcha") return { ...resultBase, reason: "验证码停手" };
+    if (g === "stop") return { ...resultBase, reason: "命中风控限制，已停止" };
     if (g === "handled") {
       snap = await readFrame(ctx);
       continue;
@@ -94,8 +97,8 @@ export const runVideo: TaskRunner = async (ctx, task, before, home) => {
 
     // 每次切换都在 [VIDEO_SWIPE_MIN_MS, VIDEO_SWIPE_MAX_MS] 内随机采样，避免固定节拍。
     const swipeReady = Date.now() - lastSwipeAt >= nextSwipeWaitMs;
-    // 读不到倒计时且已稳定几帧：这类任务的下一集倒计时靠上滑触发，必须主动滑，
-    // 而不是空等。landedInLive（误进直播）除外——那边是直播计时，不该按视频滑。
+    // 未读取到倒计时且已稳定几帧：这类任务的下一集倒计时靠上滑触发，必须主动滑，
+    // 而不是无效等待。landedInLive（误进直播）除外——那边是直播计时，不该按视频滑。
     const shouldSwipe =
       paused ||
       (countdown !== null && countdown > 0 && swipeReady) ||
@@ -105,7 +108,7 @@ export const runVideo: TaskRunner = async (ctx, task, before, home) => {
       const reason = paused
         ? "计时暂停了，上滑继续"
         : countdown === null
-          ? "连续读不到倒计时，上滑触发下一集计时"
+          ? "连续未读取到倒计时，上滑触发下一集计时"
           : "继续看下一条";
       // 由 act 降为 info：不再标橙色「动作」；reason 并入正文保留，便于排障。
       ctx.log.info(
@@ -121,7 +124,7 @@ export const runVideo: TaskRunner = async (ctx, task, before, home) => {
     }
 
     if (countdown === null && !paused && frames > 6) {
-      ctx.log.decide("暂时读不到视频倒计时", `已连续 ${missingCountdownFrames} 帧，稳定后上滑触发下一集`);
+      ctx.log.decide("暂时未读取到视频倒计时", `已连续 ${missingCountdownFrames} 帧，稳定后上滑触发下一集`);
     }
     await ctx.sleep(nextHumanDelayMs(600, 950));
     snap = await readFrame(ctx);

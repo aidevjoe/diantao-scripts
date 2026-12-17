@@ -40,7 +40,7 @@ export function pickProductCard(snap: PageSnapshot): ScreenNode | null {
   );
 }
 
-/** 从标题「查看3个优惠宝贝(2/3)」取目标个数；标题取不到时用角标分母，再兜底 3。 */
+/** 从标题「查看3个优惠宝贝(2/3)」取目标个数；标题取不到时用角标分母，再回退 3。 */
 function readTarget(taskTitle: string, before: PageSnapshot): { target: number; done: number } {
   const m = /(\d+)\s*个/.exec(taskTitle);
   const progress = readBrowseProgress(before, taskTitle);
@@ -86,13 +86,13 @@ export const runBrowseDetail: TaskRunner = async (ctx, task, before, home) => {
     frames += 1;
 
     const guard = await applyGuards(ctx, snap);
-    if (guard === "captcha") return { ...resultBase, reason: "验证码停手" };
+    if (guard === "stop") return { ...resultBase, reason: "命中风控限制，已停止" };
     if (guard === "handled") {
       snap = await readFrame(ctx);
       continue;
     }
 
-    // 完成文案：页面明示“已完成/已发奖/任务完成”即收手。
+    // 完成文案：页面明示“已完成/已发奖/任务完成”即停止。
     if (DETAIL_DONE_WORDS.some((w) => snap.has(w))) {
       rewardSeen = true;
       resultBase.evidence = "页面明示优惠宝贝任务已完成";
@@ -100,7 +100,7 @@ export const runBrowseDetail: TaskRunner = async (ctx, task, before, home) => {
       break;
     }
 
-    // 角标到顶是最硬的证据；角标中间涨动只记数，不提前收手。
+    // 角标到顶是最硬的证据；角标中间涨动只记数，不提前停止。
     const progress = readBrowseProgress(snap, task.title);
     if (progress && progress[1] > 0 && progress[0] >= progress[1]) {
       rewardSeen = true;
@@ -109,7 +109,7 @@ export const runBrowseDetail: TaskRunner = async (ctx, task, before, home) => {
       break;
     }
 
-    // 计够目标次数即完成（角标读不到时的兜底）。
+    // 计够目标次数即完成（角标未读取到时的回退）。
     if (visits >= target) {
       rewardSeen = true;
       resultBase.evidence = `已看 ${visits}/${target} 个商品详情`;

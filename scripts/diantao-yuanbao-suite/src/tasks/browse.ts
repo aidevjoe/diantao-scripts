@@ -2,6 +2,8 @@ import type { ScriptContext } from "@pilot/script-sdk";
 import type { BaseParams, PageSnapshot, TaskHome, TaskResult, TaskRunner, TaskSpec } from "../common/types.js";
 import {
   BROWSE_COUNTDOWN_END_SEC,
+  BROWSE_MISREAD_HIGH_MIN,
+  BROWSE_MISREAD_LOW_MAX,
   BROWSE_LONG_PAUSE_CHANCE,
   BROWSE_LONG_PAUSE_EXTRA_MS,
   BROWSE_MAX_FRAMES,
@@ -32,7 +34,24 @@ import {
   readBrowseProgress,
 } from "../features/sign-in/browse-progress.js";
 
-/** 连续点同一个关闭键仍无变化时停手，避免关窗键误命中后每帧空点卡死流程。 */
+/**
+ * 倒计时"暴跌"是否是 OCR 漏读十位造成的假读数。
+ *
+ * 真机证据（小米平板 walk-tasks run script-1797310434048 frame 34/35）：
+ * 右上角「滑动浏览N秒」浮标很窄（x≈1472~1571），两位数十位常被 OCR 吞掉：
+ *   45→43→3（3.7s 内掉 40 秒）、29→2（2.8s 内掉 27 秒）。
+ * 正常倒计时一帧只降 1~3 秒；跌幅超过 BROWSE_COUNTDOWN_MAX_DROP 就是漏读，
+ * 若把这种个位数写进 lastCountdown，配合浮泡瞬时漏读就会触发 countdownRunOut
+ * 误判"时间到"，把 45 秒浏览任务在 24 秒就提前判完成。
+ * 尾声 3→2→1 是小幅递减，不在此列。
+ */
+export function isCountdownMisread(prev: number | null, next: number): boolean {
+  // 只看"两位数掉进个位低位"：40→28→24 这种两位数间的大跨度递减是真机 OCR 连续漏读浮泡
+  // 后跳到真实值，属正常，不能拦；43→3、29→2 才是十位被吞的假读数。
+  return prev != null && prev >= BROWSE_MISREAD_HIGH_MIN && next <= BROWSE_MISREAD_LOW_MAX;
+}
+
+/** 连续点同一个关闭键仍无变化时停止，避免关窗键误命中后每帧无效点击阻塞流程。 */
 interface DismissGuard {
   lastKey: string | null;
   streak: number;
@@ -55,7 +74,7 @@ async function clearRewardModal(
   if (key === guard.lastKey) {
     guard.streak += 1;
     if (guard.streak >= 2) {
-      ctx.log.decide("领奖弹窗点不掉，停止点击", "继续点只会卡住，交给上滑推进计时", {
+      ctx.log.decide("领奖弹窗点不掉，停止点击", "继续点击会阻塞流程，改用上滑推进计时", {
         key,
       });
       guard.lastKey = null;
@@ -74,8 +93,8 @@ async function clearRewardModal(
  * 浏览任务：只滑不点计时条，单向上滑。
  *
  * 完成以页面读数为准（进度角标到顶 / 倒计时归零后计时条消失 / 页面自己收回签到页），
- * 墙上时间只是防卡死的安全阀。撞预算也不主动 goBack——页内浏览条做完会自己收回，
- * 主动退出等于"退出再进"，用户看到的就是闪一下重进、再触发一轮。
+ * 墙上时间只是防阻塞的安全阀。达到时间预算也不主动 goBack——页内浏览条做完会自己收回，
+ * 主动退出相当于"退出再进"，可能让页面重新载入并再触发一轮。
  */
 export async function runBrowseCore<T extends BaseParams>(
   ctx: ScriptContext<T>,
@@ -121,9 +140,9 @@ export async function runBrowseCore<T extends BaseParams>(
    */
   let sawTimer = hasBrowseTimer(snap);
   /**
-   * 起始就看不到浮泡时的宽限：点任务卡后浮泡要 1~2 秒渲染，不能第一帧读不到就退；
+   * 起始就看不到浮泡时的宽限：点任务卡后浮泡要 1~2 秒渲染，不能第一帧未读取到就退；
    * 但连续几帧都没有浮泡/角标/倒计时，说明任务早就做完、页面已退出商品流，
-   * 此时绝不能空滑——用户看到的就是"完成提示之后还在滑"。
+   * 此时不应继续滑动，否则会表现为"完成提示之后仍在滑动"。
    */
   let missingStartFrames = 0;
   let lastCountdown: number | null = null;
@@ -137,7 +156,7 @@ export async function runBrowseCore<T extends BaseParams>(
     frames += 1;
 
     const guard = await applyGuards(ctx, snap);
-    if (guard === "captcha") return { ...resultBase, reason: "验证码停手" };
+    if (guard === "stop") return { ...resultBase, reason: "命中风控限制，已停止" };
     if (guard === "handled") {
       snap = await readFrame(ctx);
       continue;
@@ -157,8 +176,8 @@ export async function runBrowseCore<T extends BaseParams>(
     //    和下一轮浮泡「滑动浏览29秒」同帧出现、角标才 0/6——这是本轮领奖，不是整条做完。
     //    所以只有 toast + 没有浮泡/角标/倒计时（页面已退出浏览流）才算整体完成；
     //    并且只对"全程没有角标"的纯倒计时任务生效。多轮任务的每一轮都会弹
-    //    「恭喜完成任务」，浮泡偶尔漏读一帧就把 0/6 误报成整条做完，用户看到的是
-    //    没做完却去找顶部按钮、返回上一页再重进。有角标一律以角标到顶为准。
+    //    「恭喜完成任务」，浮泡偶尔漏读一帧就把 0/6 误报成整条做完，导致任务未完成
+    //    却提前查找顶部按钮、返回上一页再重进。有角标一律以角标到顶为准。
     //    HUD 整句 BROWSE_DONE_WORDS 同理交给第 3 段按"本轮"处理。
     if (
       lastProgress == null &&
@@ -174,21 +193,21 @@ export async function runBrowseCore<T extends BaseParams>(
       break;
     }
 
-    // 1. 页面明写"今日已做完"整句：唯一无条件收手的文案
+    // 1. 页面明写"今日已做完"整句：唯一无条件停止的文案
     if (BROWSE_LIMIT_WORDS.some((w) => snap.has(w))) {
-      ctx.log.decide("今天的浏览任务已完成", "页面明确提示，收手");
+      ctx.log.decide("今天的浏览任务已完成", "页面明确提示，停止");
       rewardSeen = true;
       resultBase.evidence = "页面整句提示今日滑动浏览已完成";
       break;
     }
 
-    // 1b. 起始就没有浮泡：给 3 帧渲染宽限，之后连续读不到浮泡/角标/倒计时就收手。
-    //     这不是"浮泡做完了消失"（那要先 sawTimer=true），而是一开始就没进浏览流，
+    // 1b. 起始就没有浮泡：给 3 帧渲染宽限，之后连续未读取到浮泡/角标/倒计时就停止。
+    //     这不是"浮泡做完了消失"（那要先 sawTimer=true），而是一开始就未进入浏览流，
     //     再滑只会空耗时间——典型是任务已完成、退出后又进来，页面已无浏览文案。
     if (!sawTimer && !timerVisible && progress == null && countdown == null) {
       missingStartFrames += 1;
       if (missingStartFrames >= BROWSE_START_GRACE_FRAMES) {
-        ctx.log.decide("页面已经没有浏览任务了", `连续 ${missingStartFrames} 次没看到进度或倒计时，不再空滑`);
+        ctx.log.decide("页面已经没有浏览任务了", `连续 ${missingStartFrames} 次未识别到进度或倒计时，不再无效滑动`);
         resultBase.evidence = "起始无浏览浮泡，页面已不在浏览流";
         break;
       }
@@ -202,7 +221,7 @@ export async function runBrowseCore<T extends BaseParams>(
     if (progress) {
       lastProgress = progress;
       // 初始帧角标常被 OCR 读坏（如「0品/6)」），预算退化成 100s 下限；
-      // 循环里一旦读到合法角标，就按总轮数重算足够预算，避免做到 4/6 撞预算提前收手。
+      // 循环里一旦读到合法角标，就按总轮数重算足够预算，避免做到 4/6 时达到时间预算并提前停止。
       // 只涨不缩：读到的总轮数可能因漏读波动，取已见最大值最稳。
       const totalRounds = Math.max(progress[1], initial?.[1] ?? 0);
       const fullBudget = Math.min(
@@ -227,35 +246,47 @@ export async function runBrowseCore<T extends BaseParams>(
       }
     }
 
-    // 3. HUD「完成了」但角标未到顶、计时条还在：这是本轮结束，绝不能当整体完成收手。
+    // 3. HUD「完成了」但角标未到顶、计时条还在：这是本轮结束，绝不能当整体完成停止。
     //    （真机常见现象：上一轮 toast 会挂几秒，见 HUD 就停会把多轮虚报成一轮。）
     if (hudDone && timerVisible && !atTop) {
       ctx.log.decide("这一轮看完了，继续下一轮", "页面提示完成，但总进度还没到头");
     }
 
     // 4. 倒计时：跳回高位=新一轮；记住最后一次读到的秒数，供第 6 段判断
-    //    「时间到了 + 浮泡读不到」的完成信号。不在本段直接收手——倒计时到 1 秒
-    //    后浮泡常就消失读不到了，必须结合"读不到"这个信号才能判完成。
+    //    「时间到了 + 浮泡未读取到」的完成信号。不在本段直接停止——倒计时到 1 秒
+    //    后浮泡常就消失未读取到了，必须结合"未读取到"这个信号才能判完成。
     if (countdown != null) {
       if (lastCountdown != null && countdown > lastCountdown + 8) {
+        // 跳回高位 = 新一轮（如 3→29），照旧重置基准。
         ctx.log.decide("开始新一轮浏览", `剩余时间 ${lastCountdown}s → ${countdown}s`);
+        lastCountdown = countdown;
+      } else if (isCountdownMisread(lastCountdown, countdown)) {
+        // 十位被 OCR 吞掉（43→3、29→2）：本次读数不可信，保留上一个可信值。
+        // 否则 lastCountdown 被污染成个位数，浮泡再漏读一帧就会误触发"倒计时走完"完成判据，
+        // 把 45 秒任务在 24 秒就提前判完成。真机尾声是逐帧 45→44→…→2→1 正常递减，
+        // 每帧跌幅只有 1~3 秒，不会命中暴跌阈值，不影响真实到点收尾。
+        ctx.log.debug("倒计时疑似漏读十位，忽略本次读数", {
+          上次: `${lastCountdown}s`,
+          本次: `${countdown}s`,
+        });
+      } else {
+        lastCountdown = countdown;
       }
-      lastCountdown = countdown;
     }
 
     // 5. 记住是否读到过浮泡。浮泡就在签到页上，页面在不在签到页与完成无关，
-    //    绝不能用`回到${home.label}`当完成信号——那会让一帧漏读就提前收手。
+    //    绝不能用`回到${home.label}`当完成信号——那会让一帧漏读就提前停止。
     if (timerVisible || progress != null || countdown != null) sawTimer = true;
 
     // 6. 浮泡消失要连续多帧确认才算整条做完，单帧漏读不算。
     //    原实现把 `settledProgress == null` 与 `settledAtTop`（要求 settledProgress 非 null）
-    //    写在同一个条件里，两者互斥永不成立，只能空滑到预算耗尽。
+    //    写在同一个条件里，两者互斥永不成立，只能无效滑动到预算耗尽。
     //    真机每轮之间浮泡会重置消失一帧，必须看 settle 后的读数：
-    //    - 读到角标到顶 / 页面整句完成 → 硬完成，收手；
-    //    - 彻底读不到浮泡和角标 → 再确认一帧，仍读不到才收手（页内浏览条做完会自己收回）；
+    //    - 读到角标到顶 / 页面整句完成 → 硬完成，停止；
+    //    - 彻底未读取到浮泡和角标 → 再确认一帧，仍未读取到才停止（页内浏览条做完会自己收回）；
     //    - settle 后又读到浮泡 → 只是漏读/轮次重置，继续滑。
     if (sawTimer && !timerVisible && progress == null && countdown == null) {
-      ctx.log.decide("进度条暂时消失，等页面稳定", `已看到第 ${completedRound} 轮，先不空滑`);
+      ctx.log.decide("进度条暂时消失，等页面稳定", `已看到第 ${completedRound} 轮，暂不继续滑动`);
       const settled = await settle(ctx, 1000);
       const settledTimer = hasBrowseTimer(settled);
       const settledProgress = readBrowseProgress(settled, task.title);
@@ -264,8 +295,8 @@ export async function runBrowseCore<T extends BaseParams>(
       const settledAtTop = Boolean(settledProgress && settledProgress[0] >= settledProgress[1]);
       // 「恭喜完成任务，获得100元宝」是最硬的完成信号，优先级最高。
       // 但要在本轮浮泡已消失的 settle 帧里读到才算——多轮任务上一轮的 toast
-      // 会挂几秒，若在当前轮浮泡还在时就见 toast 收手，会把多轮虚报成一轮。
-      // toast 必须配合"settle 帧里也读不到浮泡/角标/倒计时"才算整体完成：
+      // 会挂几秒，若在当前轮浮泡还在时就见 toast 停止，会把多轮虚报成一轮。
+      // toast 必须配合"settle 帧里也未读取到浮泡/角标/倒计时"才算整体完成：
       // 真机证据显示 toast 会和下一轮浮泡同帧出现，单看 toast 会把 0/6 误报成做完。
       // 更关键的是只对"全程没有角标"的纯倒计时任务生效：多轮任务（如 0/6、1/6）
       // 上一轮的 toast 会挂几秒，浮泡瞬时漏读一帧就误报整条完成，接着去找顶部按钮、
@@ -286,12 +317,12 @@ export async function runBrowseCore<T extends BaseParams>(
         break;
       }
       // 纯倒计时型浮泡（如「搜索宝贝后浏览45秒」，无 x/6 角标）：真机滑到 1 秒
-      // 后浮泡就消失读不到了，永远等不到角标到顶。判据 = 最后一次读到的剩余时间
-      // 已接近 0（+1 秒偏移容差）+ settle 后仍读不到浮泡 + 确实滑过（排除开局残留）。
-      // 只有"读不到"但最后秒数还很高（漏读）时，一律继续滑，避免半路收手。
+      // 后浮泡就消失未读取到了，永远等不到角标到顶。判据 = 最后一次读到的剩余时间
+      // 已接近 0（+1 秒偏移容差）+ settle 后仍未读取到浮泡 + 确实滑过（排除开局残留）。
+      // 只有"未读取到"但最后秒数还很高（漏读）时，一律继续滑，避免半路停止。
       // 只对"全程没有角标"的纯倒计时任务生效：有角标的多轮任务，某一轮的
       // 倒计时到 1 秒只是本轮结束（角标 1/6），不能当整条完成——那是之前
-      // "HUD 完成但角标未到顶"踩过的坑。lastProgress 始终为 null 才说明无角标。
+      // "HUD 完成但角标未到顶"是已知误判场景。lastProgress 始终为 null 才说明无角标。
       const countdownOnlyTask = lastProgress == null;
       const countdownRunOut =
         countdownOnlyTask &&
@@ -308,9 +339,9 @@ export async function runBrowseCore<T extends BaseParams>(
         snap = settled;
         break;
       }
-      // 浮泡"读不到"绝不等于"任务做完"：真机每轮之间浮泡会重置消失，
-      // 角标也会漏读几帧。收手只认角标到顶、页面整句或倒计时走完，其余继续滑。
-      ctx.log.decide("进度暂时没读到，继续浏览", `当前 ${completedRound}/${lastProgress?.[1] ?? "?"} 轮，最后 ${lastCountdown ?? "?"} 秒，不算完成`);
+      // 浮泡"未读取到"绝不等于"任务做完"：真机每轮之间浮泡会重置消失，
+      // 角标也会漏读几帧。停止只认角标到顶、页面整句或倒计时走完，其余继续滑。
+      ctx.log.decide("进度暂时未读取到，继续浏览", `当前 ${completedRound}/${lastProgress?.[1] ?? "?"} 轮，最后 ${lastCountdown ?? "?"} 秒，不算完成`);
       snap = settled;
       // 不 continue：继续往下走滑动逻辑，真机上滑一下浮泡就会重新出现。
     }
@@ -350,11 +381,11 @@ export async function runBrowseCore<T extends BaseParams>(
         });
   }
 
-  // 撞预算只如实收手：不主动 goBack。页内浏览条做完会自己收回，
-  // 主动退出等于"退出再进"，正是用户看到的"没做完就返回、然后又继续做"。
+  // 达到时间预算只如实停止：不主动 goBack。页内浏览条做完会自己收回，
+  // 主动退出相当于"退出再进"，可能表现为任务未完成就返回、随后又继续执行。
   if (frames >= BROWSE_MAX_FRAMES || Date.now() >= deadline) {
     const hit = frames >= BROWSE_MAX_FRAMES ? `帧上限 ${BROWSE_MAX_FRAMES}` : "时间预算";
-    ctx.log.decide("浏览到安全阀，先停下来", `滑动了 ${swipes} 次，触发${hit}，是否完成仍以页面提示为准`);
+    ctx.log.decide("浏览达到安全阀，停止本轮", `滑动了 ${swipes} 次，触发${hit}，是否完成仍以页面提示为准`);
     resultBase.evidence = resultBase.evidence || `滑了 ${swipes} 帧后触发${hit}，未在页面读到完成信号`;
   }
 
@@ -388,7 +419,7 @@ export async function runBrowseCore<T extends BaseParams>(
       await tapNode(ctx, toTop, "浏览任务完成，点右下角「顶部」回列表顶部继续其他任务");
       snap = await settle(ctx, 800);
     } else {
-      ctx.log.decide("没找到回顶部的按钮", "任务已完成，继续看下一项");
+      ctx.log.decide("未找到回顶部的按钮", "任务已完成，继续看下一项");
     }
   }
 

@@ -15,7 +15,7 @@ import { backUntil, pollUntil, readFrame, returnToHome, settle, settleRandom, sw
 import { isOnHomeRoute } from "../common/navigation.js";
 import { applyGuards } from "../common/guard.js";
 
-import { FLOWERS_RE, FLOWER_DONE_WORDS, FLOWER_PAGE_WORDS, FLOWER_PICK_LABEL, sameTask } from "../features/sign-in/words.js";
+import { FLOWERS_RE, hasFlowerReward, FLOWER_PAGE_WORDS, FLOWER_PICK_LABEL, sameTask } from "../features/sign-in/words.js";
 
 function inFlowerPage(snap: PageSnapshot): boolean {
   return (
@@ -24,7 +24,7 @@ function inFlowerPage(snap: PageSnapshot): boolean {
     // 真机证据：点花返回 / 上滑后页头「集花领…」会折叠消失，但页面仍有「再收集N朵花」，
     // 这就是集花页本身，不能误判成商品详情而 goBack（会直接退到签到页、前功尽弃）。
     snap.has("再收集") ||
-    FLOWER_DONE_WORDS.some((w) => snap.has(w))
+    hasFlowerReward(snap)
   );
 }
 
@@ -32,7 +32,7 @@ function inFlowerPage(snap: PageSnapshot): boolean {
 export const runFlower: TaskRunner = async (ctx, task, before, home) => {
   const resultBase: TaskResult = { ok: false, kind: task.kind, title: task.title, evidence: "" };
   // 目标朵数只用于「点我收集」的点击次数安全阀，不是完成判据——完成只看「已发奖」。
-  // 标题被 OCR 截断读不到 N 时记 unknown，日志如实标注，不假装成某个具体数字。
+  // 标题被 OCR 截断未读取到 N 时记 unknown，日志如实标注，不假装成某个具体数字。
   const m = FLOWERS_RE.exec(task.title);
   const target = m ? Number(m[1]) : null;
 
@@ -56,26 +56,26 @@ export const runFlower: TaskRunner = async (ctx, task, before, home) => {
     frames += 1;
 
     const guard = await applyGuards(ctx, snap);
-    if (guard === "captcha") return { ...resultBase, reason: "验证码停手" };
+    if (guard === "stop") return { ...resultBase, reason: "命中风控限制，已停止" };
     if (guard === "handled") {
       snap = await readFrame(ctx);
       continue;
     }
 
     // 「已发奖」放在最前：哪怕同帧读到任务页，也先记发奖
-    if (FLOWER_DONE_WORDS.some((w) => snap.has(w))) {
+    if (hasFlowerReward(snap)) {
       rewardSeen = true;
       resultBase.evidence = "页面显示「已发奖」";
       break;
     }
 
     if (!inFlowerPage(snap)) {
-      // 读不到集花标记时先重试几帧确认，而不是固定等待或直接返回。
+      // 未读取到集花标记时先重试几帧确认，而不是固定等待或直接返回。
       // 只认集花/发奖为目标态：跳转动画中间帧可能短暂命中签到页又回弹，
       // 把签到页算作命中会走「重新点标题」，又变成「进一次退一次」。
       const poll = await pollUntil(
         ctx,
-        (s) => inFlowerPage(s) || FLOWER_DONE_WORDS.some((w) => s.has(w)),
+        (s) => inFlowerPage(s) || hasFlowerReward(s),
         { intervalMs: 400, maxFrames: 3 },
       );
       if (poll.matched) {
@@ -89,7 +89,7 @@ export const runFlower: TaskRunner = async (ctx, task, before, home) => {
         // 返回后页面还在刷新，旧集花卡残留在列表上（frame 19），脚本按它的坐标点下去时
         // 真实页面已变成猜价格游戏/看直播（frame 26），点错后回到列表又用同一旧坐标重进，
         // 反复横跳 7 次。改为每轮重读当前任务列表、按语义指纹重新定位卡片：
-        // 卡片还在 → 点新坐标；卡片已消失 → 收手，交给主循环重新解析，绝不盲点旧坐标。
+        // 卡片还在 → 点新坐标；卡片已消失 → 停止，交给主循环重新解析，不使用旧坐标点击。
         // 用 sameTask 而非标题精确比对，避免奖励图标 OCR 抖动把还在的卡误判成消失。
         const currentCards = home.parseTasks(snap);
         const fresh = currentCards.find((t) => !t.skipReason && sameTask(t, task));
@@ -110,10 +110,10 @@ export const runFlower: TaskRunner = async (ctx, task, before, home) => {
       }
       // 点花/上滑可能把页面滑出集花页并跳到元宝中心甚至首页。面板在导航路径深处，
       // goBack 只会越退越远（元宝中心→商城→首页→退不动），不能再按次数硬退 6 次。
-      // 用统一的 backUntil：命中集花页就停，退不动就立即收手交给主循环 ensureHome 归位。
+      // 用统一的 backUntil：命中集花页就停，退不动就立即停止交给主循环 ensureHome 归位。
       const back = await backUntil(
         ctx,
-        (s) => inFlowerPage(s) || FLOWER_DONE_WORDS.some((w) => s.has(w)) || isOnHomeRoute(home, s),
+        (s) => inFlowerPage(s) || hasFlowerReward(s) || isOnHomeRoute(home, s),
         "偏离集花页，逐层返回重试",
         { maxBacks: 3, settleFrames: 4, stallLimit: 2 },
       );
@@ -157,7 +157,7 @@ export const runFlower: TaskRunner = async (ctx, task, before, home) => {
   }
 
   // 收尾：回任务页。返回后有过渡帧，必须用轮询确认，不能读到一帧空就再退一次。
-  if (FLOWER_DONE_WORDS.some((w) => snap.has(w))) rewardSeen = true;
+  if (hasFlowerReward(snap)) rewardSeen = true;
   snap = await returnToHome(ctx, (s) => isOnHomeRoute(home, s), `集花结束后回到${home.label}`, { skipEntryProbe: true });
 
   return {

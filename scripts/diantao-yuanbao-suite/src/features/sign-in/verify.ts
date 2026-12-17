@@ -22,7 +22,7 @@ export function verifyTask(
   // 集花（含「搜索宝贝并收集花朵」）以「已发奖」为唯一完成信号。
   // 浏览类（页内浮泡任务）执行时页面始终停在宿主页的商品流里，不读任务列表页，
   // 角标到顶 / 页面明示完成就是硬证据；要求 home.isHome(after) 会把已做完的任务
-  // 误判成未完成，进而触发归位返回——用户看到的就是"做一半突然退出"。
+  // 误判成未完成，进而触发归位返回——表现为任务执行到一半被提前返回。
   if (
     task.kind === "flower" ||
     task.kind === "search-flower" ||
@@ -37,7 +37,7 @@ export function verifyTask(
   }
 
   // 商城体力卡：执行器已确认滑满浮标并退回打工页，rewardSeen 即硬证据。
-  // 不再要求页面角标增长——体力数字在页头、浮标做完那几帧常读不到。
+  // 不再要求页面角标增长——体力数字在页头、浮标做完那几帧常未读取到。
   if (task.kind === "mall-energy") {
     return Boolean(result.rewardSeen);
   }

@@ -36,7 +36,7 @@ export const runSearchBrowseCard: TaskRunner = async (ctx, task, _before, home) 
       });
 
   const guard = await applyGuards(ctx, snap);
-  if (guard === "captcha") return { ...resultBase, reason: "验证码停手" };
+  if (guard === "stop") return { ...resultBase, reason: "命中风控限制，已停止" };
   if (guard === "handled") snap = await readFrame(ctx);
 
   snap = await performSearchSubmit(ctx, snap, {

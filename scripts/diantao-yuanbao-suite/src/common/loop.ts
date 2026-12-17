@@ -7,12 +7,42 @@ import { ensureHome } from "./navigation.js";
 import { pollUntil, readFrame, swipeRatio, swipeLeftOnRow } from "./screen.js";
 import { recordTaskRun } from "./store.js";
 import { verifyTask } from "../features/sign-in/verify.js";
-import { sameTask } from "../features/sign-in/words.js";
+import { sameTask, stableTitle } from "../features/sign-in/words.js";
 import { runTask } from "../tasks/index.js";
-import type { BaseParams, EntryResult, PageSnapshot, TaskHome, TaskResult } from "./types.js";
+import type { BaseParams, EntryResult, PageSnapshot, TaskHome, TaskResult, TaskSpec } from "./types.js";
 
-/** 纯防死循环的绝对上限，不暴露给用户；正常靠实时列表做空停止，远大于任务总数。 */
+/** 纯防死循环的绝对上限，不对外暴露；正常靠实时列表判空停止，远大于任务总数。 */
 const HARD_TASK_CAP = 500;
+
+/**
+ * 随机任务池里「做完一轮又会轮换出同名新卡」的任务类型。
+ * 这类任务的完成态靠「页面显示已发奖 / 领奖完成且浮泡消失」核验，不靠按钮变灰；
+ * 做完后随机池会再发一张标题相同、按钮仍是「去完成」的新卡，这张新卡本就是新的可做任务。
+ * 若把它们记进 completedTitles 按标题去重，就会被误杀成「没有可做的任务了」：
+ * - flower/search-flower：「浏览并收集3朵花」做完又轮换同名卡（签到页、打工得体力面板）；
+ * - browse：「浏览精选推荐60秒」做完又发同名卡（看短剧赚元宝面板，run script-1797302850506）；
+ * - search-browse：「搜索宝贝后浏览45秒」做完同样轮换同名卡（走路做任务赚步数面板，
+ *   run script-1797310434048：做完 1 项后同名新卡被标题去重误杀，回面板连续上滑 4 次报「翻到底部」，
+ *   明明还有任务却检查不到）。核验同样靠 rewardSeen/已发奖，属同类。
+ * - live：摇一摇「做任务赚次数」面板的「看直播60秒」是无进度角标的随机池卡，做完一轮
+ *   会轮换出同名新卡（线上 run script-1797450146851-11034f，魅族 20：做完 1 项后回面板，
+ *   frame 33 里还有一张带「去完成」的「看直播60秒」，却被标题去重过滤 → 直接上滑 3 次报
+ *   「翻到底部」，明明还有任务却检查不到）。核验靠 rewardSeen/奖励文案，不是按钮变灰，属同类。
+ *   注意带进度角标的直播卡（如「看直播60秒(1/5)」）由解析层 isProgressDone 处理，不受此影响。
+ * 因此这几类恒定跳过标题去重，其余任务（尤其面板里靠按钮文案判完成态的）仍保留去重兜底。
+ */
+const ROTATING_TASK_KINDS: ReadonlySet<string> = new Set([
+  "flower",
+  "search-flower",
+  "browse",
+  "search-browse",
+  "live",
+]);
+
+/** 该任务是否参与 completedTitles 标题去重（集花/浏览等随机池轮换任务恒定豁免）。 */
+export function usesTitleDedupe(task: Pick<TaskSpec, "kind">): boolean {
+  return !ROTATING_TASK_KINDS.has(task.kind);
+}
 
 /** 从当前帧解析出的卡片锚点推算任务卡行的 y（取按钮中心的中位数）。 */
 function cardRowY(tasks: ReadonlyArray<{ action?: { center: { y: number } }; titleNode?: { center: { y: number } } }>): number | null {
@@ -96,11 +126,18 @@ export async function runHomeTasks<T extends HomeLoopParams>(
   let noTaskYet = false;
   /** 轻滑只在手机真正进入宿主页那一次做：页面本来就停在那里时没有"进入"动作。 */
   let nudgedOnEntry = false;
-  /** once 任务（如商城体力卡）本轮已尝试过的 key，避免执行器做完/失败后主循环空转重试。 */
+  /** once 任务（如商城体力卡）本轮已尝试过的 key，避免执行器做完/失败后主循环重复循环重试。 */
   const attemptedOnce = new Set<string>();
   /** maxAttempts 任务（如面板集花）每个 key 本轮已尝试的次数。 */
   const attemptCounts = new Map<string, number>();
-  /** 执行前重读帧里连续找不到目标卡的次数；防解析帧与重读帧抖动导致绕过 HARD_TASK_CAP 空转。 */
+  /**
+   * 本轮已核验完成的面板任务稳定标题（去掉进度角标/坐标）。
+   * 面板任务的 key 含 Y 坐标，页面刷新后同名任务换位置就成了新 key；
+   * 加上 OCR 常漏读灰色「已完成」按钮，同一个浏览任务会被反复重做（真机魅族跑出 1/1 任务连做 18 次）。
+   * 这里按语义标题记住已完成项，位置怎么变都不再重复执行。
+   */
+  const completedTitles = new Set<string>();
+  /** 执行前重读帧里连续未找到目标卡的次数；防解析帧与重读帧抖动导致绕过 HARD_TASK_CAP 重复循环。 */
   let vanishStreak = 0;
 
   while (executed < HARD_TASK_CAP && !ctx.signal.aborted) {
@@ -113,7 +150,7 @@ export async function runHomeTasks<T extends HomeLoopParams>(
         return {
           status: "skipped",
           reason: `归位${home.label}失败`,
-          summary: `未能进入${home.label}，本期不执行任务`,
+          summary: `未能进入${home.label}，本次不执行任务`,
           output: {
             page: home.label,
             executed: 0,
@@ -125,7 +162,7 @@ export async function runHomeTasks<T extends HomeLoopParams>(
           },
         } satisfies EntryResult;
       }
-      ctx.log.decide("无法回到任务页，本次停止", `已完成 ${executed} 条，先收手`);
+      ctx.log.decide("无法回到任务页，本次停止", `已完成 ${executed} 条，停止本轮执行`);
       break;
     }
 
@@ -144,7 +181,7 @@ export async function runHomeTasks<T extends HomeLoopParams>(
 
     let parsed = home.parseTasks(page);
     // 气泡页的任务标题是动画/图片，端侧 OCR 时有时无（真机 5 帧里只读到 1 帧）。
-    // 单帧读不到就收手会把还有的任务判成"没有"，所以空列表时多读几帧确认。
+    // 单帧未读取到就停止会把还有的任务判成"没有"，所以空列表时多读几帧确认。
     if (home.emptyProbeFrames && parsed.every((t) => t.skipReason || !allowedKinds.has(t.kind))) {
       const probe = await pollUntil(
         ctx,
@@ -163,6 +200,18 @@ export async function runHomeTasks<T extends HomeLoopParams>(
       if (t.skipReason || !allowedKinds.has(t.kind)) return false;
       if (t.once && attemptedOnce.has(t.key)) return false;
       if (t.maxAttempts && (attemptCounts.get(t.key) ?? 0) >= t.maxAttempts) return false;
+      // 本轮已完成的「无进度角标」任务不再重做（面板刷新导致 key 里的 Y 坐标变了也一样跳过）。
+      // 带进度角标的任务不受此限：进度到顶会被解析层排除，重置为 0/N 后应允许新一轮。
+      // 靠按钮文案/卡片消失判完成态的页面（签到随机任务池、睡觉气泡）不做标题去重：
+      // 已完成卡本就不会被解析出来，轮换/刷新出的同名新卡必须保留，
+      // 否则「看直播60秒(0/1)」做完后会被误杀成「没有可做的任务了」。
+      // 随机池轮换任务（集花类），即使页面级去重开启也恒定跳过——见 ROTATING_TASK_KINDS。
+      if (
+        home.dedupeByTitle !== false &&
+        usesTitleDedupe(t) &&
+        t.progress == null &&
+        completedTitles.has(stableTitle(t.title))
+      ) return false;
       return true;
     });
     for (const t of parsed) {
@@ -190,9 +239,9 @@ export async function runHomeTasks<T extends HomeLoopParams>(
       // 执行前重读一帧并重新定位卡片：上一任务返回后页面可能仍在刷新，解析帧里残留的
       // 旧卡坐标此刻已指向别的任务（真机常见：点集花卡实际进了猜价格游戏
       // 和看直播）。按语义指纹（类型/时长/进度）在当前帧重新找卡，找到就用新坐标；
-      // 找不到或已离开任务页就跳过本轮，绝不拿旧坐标下发点击。
+      // 未找到或已离开任务页就跳过本轮，绝不拿旧坐标下发点击。
       // 注意不能用标题字符串精确比对：OCR 把奖励图标读成 e / ● 会抖动，
-      // 精确比对会把还在的卡误判成消失（会导致滑动浏览等任务提前收手）。
+      // 精确比对会把还在的卡误判成消失（会导致滑动浏览等任务提前停止）。
       const before = await readFrame(ctx);
       if (!home.isHome(before)) {
         ctx.log.decide("执行前页面已离开任务页", `跳过「${target.title}」，重新归位`);
@@ -202,7 +251,7 @@ export async function runHomeTasks<T extends HomeLoopParams>(
         (t) => !t.skipReason && sameTask(t, target),
       );
       // 纯 OCR 下同一张卡会逐帧时隐时现（气泡奖励节点抖到邻列、短标题漏读）。
-      // 单帧找不到就记一次 vanish、连续 3 次收手，会把页面明明还有的任务判没。
+      // 单帧未找到就记一次 vanish、连续 3 次停止，会把页面明明还有的任务判没。
       // 这里和空列表探测同理：多读几帧确认。
       let relookupFrame = before;
       if (!refreshed) {
@@ -220,10 +269,10 @@ export async function runHomeTasks<T extends HomeLoopParams>(
       if (!refreshed) {
         vanishStreak += 1;
         // 页面刷新导致的单帧消失是正常现象，跳过即可；但连续多帧都在解析帧有卡、重读帧没卡
-        // 之间抖动时，continue 不增加 executed，会绕过 HARD_TASK_CAP 一直空转读 OCR。
-        // 连续 3 次判定页面处于不稳定态，主动收手，下一轮入口重新 ensureHome 归位。
+        // 之间抖动时，continue 不增加 executed，会绕过 HARD_TASK_CAP 一直重复循环读 OCR。
+        // 连续 3 次判定页面处于不稳定态，主动停止，下一轮入口重新 ensureHome 归位。
         if (vanishStreak >= 3) {
-          ctx.log.decide("页面持续刷新，先收手", `「${target.title}」连续 ${vanishStreak} 次在执行前重读帧里消失`);
+          ctx.log.decide("页面持续刷新，停止本轮", `「${target.title}」连续 ${vanishStreak} 次在执行前重读帧里消失`);
           break;
         }
         ctx.log.decide("目标卡已消失，跳过本轮", `「${target.title}」在重读帧里已不在，页面刚刷新过`);
@@ -260,6 +309,25 @@ export async function runHomeTasks<T extends HomeLoopParams>(
             ok: verified,
             evidence: verified ? result.evidence : `核验未通过：${result.evidence || "无完成证据"}`,
           });
+          // 核验通过就记下稳定标题，防止面板刷新后同名任务换位被当成新任务重复做。
+          //
+          // 只记「无进度角标」的任务：这类任务完成后靠按钮变「已完成」判定，
+          // 按钮被 OCR 漏读时会反复重做，需要按标题去重兜底（如「浏览精选推荐60秒」）。
+          //
+          // 带进度角标的任务（如「看视频60秒(0/10)」）绝不记入：
+          // 它们做完后角标会重置（10/10 → 0/10 表示新一轮可继续做），
+          // 若按去掉进度的稳定标题记住，重置后的 0/10 会被误判成已做过的任务而跳过。
+          // 这类任务交给解析层的 isProgressDone 按当前进度值判断即可。
+          // 随机池轮换任务（集花类）不记入：做完后同名新卡会再次出现在列表里，
+          // 记进去会把下一张同名新卡误判成已做过，导致「还有任务却报没有」。
+          if (
+            verified &&
+            home.dedupeByTitle !== false &&
+            usesTitleDedupe(target) &&
+            (target.progress == null || target.progressTotal == null)
+          ) {
+            completedTitles.add(stableTitle(target.title));
+          }
           executed += 1;
           ctx.log.decide(
             verified ? `第 ${executed} 项完成：${target.title}` : `第 ${executed} 项未完成：${target.title}`,
@@ -272,7 +340,7 @@ export async function runHomeTasks<T extends HomeLoopParams>(
     }
 
     // 当前帧没有可执行卡：横排列表要横滑翻页找后面的卡；竖排长面板（如做任务赚步数）
-    // 上滑翻看下方任务；一屏摆得下的页面直接收手。
+    // 上滑翻看下方任务；一屏摆得下的页面直接停止。
     if (home.carousel && carouselSwipes < CARD_CAROUSEL_MAX_SWIPES) {
       const y = lastCardRowY;
       if (y != null) {
@@ -289,7 +357,7 @@ export async function runHomeTasks<T extends HomeLoopParams>(
 
         carouselSwipes += 1;
         const rowY = clampCardRowY(y, page.height);
-        ctx.log.decide("左右翻看任务卡，找还没做的", `第 ${carouselSwipes}/${CARD_CAROUSEL_MAX_SWIPES} 次翻看`);
+        ctx.log.decide("左右翻看任务卡，查找待执行任务", `第 ${carouselSwipes}/${CARD_CAROUSEL_MAX_SWIPES} 次翻看`);
         await swipeLeftOnRow(ctx, page, rowY, "横向滑动任务卡列表查看更多任务", CARD_CAROUSEL_SWIPE_MS / 1000);
         await ctx.sleep(CARD_CAROUSEL_SWIPE_MS);
         continue;
@@ -316,11 +384,11 @@ export async function runHomeTasks<T extends HomeLoopParams>(
     }
 
     // 诊断：把当前帧所有卡（含跳过原因）打出来，区分「卡做完真消失了」与
-    // 「卡还在但被 OCR 漏读/误判跳过」。真机多次出现「明明有任务却判空收手」。
+    // 「卡还在但被 OCR 漏读/误判跳过」。真机多次出现「明明有任务却判空停止」。
     const cardDigest = parsed
       .map((t) => `${t.title}${t.skipReason ? `[跳过:${t.skipReason}]` : `[${t.kind}]`}`)
       .join(" | ");
-    // 再把当前帧所有 OCR 节点打出来：用户已确认真机有可做卡却判空，需看原始节点
+    // 再把当前帧所有 OCR 节点打出来：为便于排查有任务却判空的情况，打印原始节点
     // 判断是「标题 OCR 变体未被 classifyTask 认出」还是「按钮漏读导致配对失败」还是「卡没在屏内」。
     const allNodes = page.nodes
       .filter((n) => n.text.trim())
