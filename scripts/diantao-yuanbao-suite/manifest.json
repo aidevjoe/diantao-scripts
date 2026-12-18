@@ -1,7 +1,7 @@
 {
   "id": "diantao.yuanbao-suite",
   "name": "点淘 · 元宝任务套件",
-  "version": "1.16.0",
+  "version": "1.16.1",
   "minPilotVersion": "0.10.0",
   "entry": "src/index.ts",
   "author": "Joe",
